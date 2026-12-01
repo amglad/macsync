@@ -9,6 +9,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var choosingFolder = false
+    @State private var showingTestResult = false
 
     var body: some View {
         @Bindable var model = model
@@ -82,10 +83,9 @@ struct MainView: View {
 
             Divider()
             HStack {
-                Button("Settings…") { openWindow.activating(WindowID.settings) }
                 Spacer()
-                Text("MacSync lives in the menu bar; closing this window doesn't quit it.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Button("Settings…") { openWindow.activating(WindowID.settings) }
+                Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding(20)
@@ -127,6 +127,25 @@ struct MainView: View {
                       + (model.lastConnectionOK == nil ? "Not tested yet this session."
                          : model.lastConnectionOK! ? "Last connection worked." : "Last connection attempt failed.")
                       + " Change it in Settings.")
+                Button {
+                    model.testConnection()
+                    showingTestResult = true
+                } label: {
+                    if model.connection == .testing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("Test connection")
+                    }
+                }
+                .controlSize(.small)
+                .help("Test the connection to \(model.remote.destination)")
+                .popover(isPresented: $showingTestResult, arrowEdge: .bottom) {
+                    ConnectionReportView()
+                        .environment(model)
+                        .padding(14)
+                        .frame(width: 380, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
     }

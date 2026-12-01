@@ -13,7 +13,12 @@ enum DebugSnapshot {
         guard let out = env["MACSYNC_SNAPSHOT"] else { return }
         DispatchQueue.main.async {
             let view: AnyView
-            if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
+            if env["MACSYNC_SNAPSHOT_REPORT"] != nil {
+                model.connection = .result(.lockedDown)
+                model.remoteFolderCheck = .notAllowed("not an allowed folder on this Mac: /Users/mitchglad/testproject")
+                view = AnyView(ConnectionReportView().environment(model).padding(14)
+                    .frame(width: 380, alignment: .leading).fixedSize(horizontal: false, vertical: true))
+            } else if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
                 model.job = sampleJob(model: model)
                 view = AnyView(SyncPreviewView().environment(model).frame(width: 640, height: 520))
             } else {

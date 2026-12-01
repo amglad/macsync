@@ -19,10 +19,7 @@ struct SettingsView: View {
                 HStack(alignment: .top) {
                     Button("Test connection") { model.testConnection() }
                         .disabled(model.connection == .testing)
-                    VStack(alignment: .leading, spacing: 6) {
-                        connectionStatus
-                        remoteFolderStatus
-                    }
+                    ConnectionReportView()
                 }
             } header: {
                 Text("Other Mac")
@@ -68,6 +65,18 @@ struct SettingsView: View {
         .onAppear { model.refreshAllowList() }
         .fileImporter(isPresented: $choosingAllowedFolder, allowedContentTypes: [.folder]) { result in
             if case .success(let url) = result { model.addAllowedFolder(url.path) }
+        }
+    }
+}
+
+/// Result of “Test connection”, shared by Settings and the main window's popover.
+struct ConnectionReportView: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            connectionStatus
+            remoteFolderStatus
         }
     }
 
