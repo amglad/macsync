@@ -8,6 +8,7 @@ struct MacSyncApp: App {
     init() {
         // When run straight from `swift run` (no Info.plist), still behave as a menu bar-only app.
         NSApplication.shared.setActivationPolicy(.accessory)
+        DebugSnapshot.runIfRequested(model: model)
     }
 
     var body: some Scene {

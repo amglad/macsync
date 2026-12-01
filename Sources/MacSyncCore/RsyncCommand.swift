@@ -3,7 +3,10 @@ import Foundation
 /// Builds rsync / ssh invocations. Kept free of UI so it can be unit-tested.
 public enum RsyncCommand {
     public static let rsyncPath = "/usr/bin/rsync"
+    // Always Apple's own tools: Homebrew's OpenSSH lacks the macOS keychain options.
     public static let sshPath = "/usr/bin/ssh"
+    public static let sshAddPath = "/usr/bin/ssh-add"
+    public static let sshKeygenPath = "/usr/bin/ssh-keygen"
 
     /// MacSync's own SSH key, separate from any other key on this Mac.
     /// Created by `scripts/setup-ssh.sh client`.
@@ -13,7 +16,8 @@ public enum RsyncCommand {
 
     /// - Use only MacSync's key (never other keys or the agent's other identities).
     /// - Never prompt for, or fall back to, a password (BatchMode).
-    /// - Read the key's passphrase from the macOS keychain if it has one.
+    /// - Read the key's passphrase from the macOS keychain if it has one (UseKeychain), and load
+    ///   it into the agent for next time (AddKeysToAgent). BatchMode still never prompts.
     /// - Trust a host the first time, then refuse if its identity ever changes.
     /// - Fail fast when the other Mac is unreachable.
     public static func sshOptions(keyPath: String = keyPath) -> [String] {
@@ -24,6 +28,7 @@ public enum RsyncCommand {
             "-o", "PasswordAuthentication=no",
             "-o", "KbdInteractiveAuthentication=no",
             "-o", "UseKeychain=yes",
+            "-o", "AddKeysToAgent=yes",
             "-o", "StrictHostKeyChecking=accept-new",
             "-o", "ConnectTimeout=5",
         ]
