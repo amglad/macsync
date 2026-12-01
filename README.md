@@ -27,6 +27,8 @@ cd ~/Projects/macsync
 scripts/build-app.sh --install   # builds MacSync.app, copies it to /Applications and opens it
 ```
 
+After that, to install or update, just double-click **Install or Update MacSync.command** in the repo folder in Finder. It pulls the latest `main` (skipped if you have local edits or are on another branch), builds, and reinstalls the app. Your pairs, settings and keys are untouched.
+
 The app has no Dock icon. Look for the ⟳ icon in the menu bar. To start it at login, add it in **System Settings › General › Login Items**.
 
 For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-select` points at Command Line Tools, prefix those commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
