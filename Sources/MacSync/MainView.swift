@@ -9,6 +9,7 @@ struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
     @State private var choosingFolder = false
+    @State private var showingTestResult = false
 
     var body: some View {
         @Bindable var model = model
@@ -60,12 +61,10 @@ struct MainView: View {
             // Actions
             HStack(spacing: 8) {
                 Button { run(.push) } label: {
-                    Label("Push  this Mac → other", systemImage: "arrow.up.circle.fill")
-                        .frame(maxWidth: .infinity)
+                    actionLabel("Push", detail: "This Mac → \(otherMacShortName)", icon: "arrow.up.circle.fill")
                 }
                 Button { run(.pull) } label: {
-                    Label("Pull  other → this Mac", systemImage: "arrow.down.circle.fill")
-                        .frame(maxWidth: .infinity)
+                    actionLabel("Pull", detail: "\(otherMacShortName) → This Mac", icon: "arrow.down.circle.fill")
                 }
             }
             .controlSize(.large)
@@ -84,10 +83,9 @@ struct MainView: View {
 
             Divider()
             HStack {
-                Button("Settings…") { openWindow.activating(WindowID.settings) }
                 Spacer()
-                Text("MacSync lives in the menu bar; closing this window doesn't quit it.")
-                    .font(.caption2).foregroundStyle(.secondary)
+                Button("Settings…") { openWindow.activating(WindowID.settings) }
+                Button("Quit") { NSApp.terminate(nil) }
             }
         }
         .padding(20)
@@ -116,11 +114,59 @@ struct MainView: View {
                 Button("Set other Mac…") { openWindow.activating(WindowID.settings) }
                     .buttonStyle(.link).font(.caption)
             } else {
-                Text(model.remote.destination)
-                    .font(.caption).foregroundStyle(.secondary)
-                    .lineLimit(1).truncationMode(.middle)
+                // The Mac that Push/Pull talk to. There's no standing connection; each sync connects fresh.
+                HStack(spacing: 5) {
+                    if let ok = model.lastConnectionOK {
+                        Circle().fill(ok ? Color.green : Color.red).frame(width: 7, height: 7)
+                    }
+                    Text("Syncing with: \(model.remoteHost)").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+                .lineLimit(1).truncationMode(.middle)
+                .help("Pushes and pulls go to \(model.remote.destination). "
+                      + (model.lastConnectionOK == nil ? "Not tested yet this session."
+                         : model.lastConnectionOK! ? "Last connection worked." : "Last connection attempt failed.")
+                      + " Change it in Settings.")
+                Button {
+                    model.testConnection()
+                    showingTestResult = true
+                } label: {
+                    if model.connection == .testing {
+                        ProgressView().controlSize(.mini)
+                    } else {
+                        Text("Test connection")
+                    }
+                }
+                .controlSize(.small)
+                .help("Test the connection to \(model.remote.destination)")
+                .popover(isPresented: $showingTestResult, arrowEdge: .bottom) {
+                    ConnectionReportView()
+                        .environment(model)
+                        .padding(14)
+                        .frame(width: 380, alignment: .leading)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }
+    }
+
+    /// "hood" for "hood.local", for compact button labels.
+    private var otherMacShortName: String {
+        let h = model.remoteHost.trimmingCharacters(in: .whitespaces)
+        if h.isEmpty { return "other Mac" }
+        return h.hasSuffix(".local") ? String(h.dropLast(".local".count)) : h
+    }
+
+    private func actionLabel(_ title: String, detail: String, icon: String) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: icon).font(.title2)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(.headline)
+                Text(detail).font(.caption).foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
     }
 
     private var otherMacName: String {

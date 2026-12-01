@@ -4,7 +4,8 @@ import MacSyncCore
 
 /// Development aid: `MACSYNC_SNAPSHOT=/path/out.png MacSync` renders the main window off-screen
 /// to a PNG and quits. Add `MACSYNC_SNAPSHOT_PREVIEW=1` to render the sync preview sheet with
-/// sample data (a large deletion) instead. Used to check layout without clicking around.
+/// sample data (a large deletion) instead. Pass `-remoteHost name` to show a host without saving it,
+/// and `MACSYNC_SNAPSHOT_CONNECTED=1|0` for the green/red dot. Used to check layout without clicking around.
 @MainActor
 enum DebugSnapshot {
     static func runIfRequested(model: AppModel) {
@@ -12,10 +13,16 @@ enum DebugSnapshot {
         guard let out = env["MACSYNC_SNAPSHOT"] else { return }
         DispatchQueue.main.async {
             let view: AnyView
-            if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
+            if env["MACSYNC_SNAPSHOT_REPORT"] != nil {
+                model.connection = .result(.lockedDown)
+                model.remoteFolderCheck = .notAllowed("not an allowed folder on this Mac: /Users/mitchglad/testproject")
+                view = AnyView(ConnectionReportView().environment(model).padding(14)
+                    .frame(width: 380, alignment: .leading).fixedSize(horizontal: false, vertical: true))
+            } else if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
                 model.job = sampleJob(model: model)
                 view = AnyView(SyncPreviewView().environment(model).frame(width: 640, height: 520))
             } else {
+                if let ok = env["MACSYNC_SNAPSHOT_CONNECTED"] { model.lastConnectionOK = (ok == "1") }
                 view = AnyView(MainView().environment(model))
             }
             let host = NSHostingView(rootView: view)

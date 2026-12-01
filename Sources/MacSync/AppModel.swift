@@ -37,10 +37,10 @@ final class AppModel {
     // MARK: Settings (UserDefaults)
 
     var remoteHost: String {
-        didSet { UserDefaults.standard.set(remoteHost, forKey: "remoteHost"); connection = .unknown }
+        didSet { UserDefaults.standard.set(remoteHost, forKey: "remoteHost"); connection = .unknown; lastConnectionOK = nil }
     }
     var remoteUser: String {
-        didSet { UserDefaults.standard.set(remoteUser, forKey: "remoteUser"); connection = .unknown }
+        didSet { UserDefaults.standard.set(remoteUser, forKey: "remoteUser"); connection = .unknown; lastConnectionOK = nil }
     }
     var remote: RemoteSettings { RemoteSettings(host: remoteHost, user: remoteUser) }
 
@@ -64,6 +64,8 @@ final class AppModel {
 
     var job: SyncJob?
     var connection: ConnectionStatus = .unknown
+    /// Did the last Test connection / preview / sync this session reach the other Mac? nil = not tried yet.
+    var lastConnectionOK: Bool?
     /// Does the other Mac allow the "Other Mac" folder currently in the form?
     var remoteFolderCheck: FolderCheck?
     /// Filled in when the other Mac rejects the key, to tell "locked key" from "key not installed".
@@ -192,6 +194,7 @@ final class AppModel {
                 keyDiagnostics = diag
             }
             connection = .result(status)
+            lastConnectionOK = (status == .lockedDown)
 
             // 2. Ask the guard whether the "Other Mac" folder in the menu is allowed.
             guard status == .lockedDown, !folder.isEmpty else { return }
@@ -251,6 +254,7 @@ final class AppModel {
                 let result = try await runner.run(executable: RsyncCommand.rsyncPath, arguments: args)
                 guard self.job?.id == jobID else { return }
                 appendLog(result.stdout + result.stderr, jobID: jobID)
+                noteConnection(result)
                 if result.wasCancelled {
                     self.job?.phase = .finished(success: false, message: "Cancelled.")
                 } else if result.succeeded {
@@ -291,6 +295,7 @@ final class AppModel {
                 }
                 guard self.job?.id == jobID else { return }
                 appendLog(result.stdout + result.stderr, jobID: jobID)
+                noteConnection(result)
                 if result.wasCancelled {
                     self.job?.phase = .finished(success: false, message: "Cancelled. Some files may already have been copied.")
                 } else if result.succeeded {
@@ -316,6 +321,12 @@ final class AppModel {
     func dismissJob() {
         guard !isBusy else { return }
         job = nil
+    }
+
+    /// Updates the green/red dot from an rsync run: reaching the other Mac's guard counts as connected.
+    private func noteConnection(_ result: ProcessResult) {
+        guard !result.wasCancelled else { return }
+        lastConnectionOK = result.succeeded || result.stderr.contains("macsync-guard:")
     }
 
     func phaseText(_ phase: SyncPhase) -> String {
