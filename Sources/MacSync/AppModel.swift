@@ -263,7 +263,10 @@ final class AppModel {
                     guard self.job?.id == jobID, case .previewing = self.job?.phase else { return }
                     self.job?.phase = .previewReady(sized)
                 } else {
-                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
+                    // Build the message first: reading self.job inside `self.job?.phase = …` overlaps
+                    // the write access and traps (Swift exclusivity violation).
+                    let message = Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? "")
+                    self.job?.phase = .finished(success: false, message: message)
                 }
             } catch {
                 guard self.job?.id == jobID else { return }
@@ -304,7 +307,10 @@ final class AppModel {
                         + "(\(ByteText.string(done.bytesToCopy)) copied)."
                     self.job?.phase = .finished(success: true, message: msg)
                 } else {
-                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
+                    // Build the message first: reading self.job inside `self.job?.phase = …` overlaps
+                    // the write access and traps (Swift exclusivity violation).
+                    let message = Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? "")
+                    self.job?.phase = .finished(success: false, message: message)
                 }
             } catch {
                 guard self.job?.id == jobID else { return }
