@@ -4,6 +4,7 @@ import MacSyncCore
 
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
+    @State private var choosingAllowedFolder = false
 
     var body: some View {
         @Bindable var model = model
@@ -46,7 +47,7 @@ struct SettingsView: View {
                 if let err = model.allowListError {
                     Text(err).font(.caption).foregroundStyle(.red)
                 }
-                Button("Add folder…", action: addAllowedFolder)
+                Button("Add folder…") { choosingAllowedFolder = true }
             } header: {
                 Text("Allowed folders on this Mac")
             } footer: {
@@ -65,17 +66,9 @@ struct SettingsView: View {
         }
         .formStyle(.grouped)
         .onAppear { model.refreshAllowList() }
-    }
-
-    private func addAllowedFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Allow"
-        panel.message = "Choose a folder on this Mac that the other Mac may push to or pull from"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        model.addAllowedFolder(url.path)
+        .fileImporter(isPresented: $choosingAllowedFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { model.addAllowedFolder(url.path) }
+        }
     }
 
     @ViewBuilder

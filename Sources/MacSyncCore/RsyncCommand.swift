@@ -51,7 +51,7 @@ public enum RsyncCommand {
     /// Arguments for `/usr/bin/rsync` (excluding the executable itself).
     ///
     /// Only flags supported by both macOS's openrsync and samba rsync are used:
-    /// `-a`, `--delete`, `--dry-run`, `--itemize-changes`, `--exclude`, `-e`.
+    /// `-a`, `--delete`, `--dry-run`, `--out-format`, `--stats`, `--exclude`, `-e`.
     public static func arguments(
         pair: SyncPair,
         remote: RemoteSettings,
@@ -60,9 +60,11 @@ public enum RsyncCommand {
         delete: Bool,
         sshCommand: String = defaultSSHCommand
     ) -> [String] {
-        var args = ["-a", "--itemize-changes"]
+        // --out-format and --stats only affect what rsync prints on THIS Mac; neither is sent to
+        // the other Mac (so the rsync-only guard there is unaffected).
+        var args = ["-a", "--out-format=\(outFormat)"]
         if delete { args.append("--delete") }
-        if dryRun { args.append("--dry-run") }
+        if dryRun { args += ["--dry-run", "--stats"] }
         for pattern in excludes(for: pair) {
             args.append("--exclude=\(pattern)")
         }
@@ -79,6 +81,9 @@ public enum RsyncCommand {
 
     /// The `-e` value for rsync. openrsync splits it on spaces, so the key path must not
     /// contain spaces (it lives in ~/.ssh, and macOS home folders have none).
+    /// Itemize code, size in bytes, path.
+    public static let outFormat = "%i %l %n"
+
     public static var defaultSSHCommand: String {
         ([sshPath] + sshOptions()).joined(separator: " ")
     }

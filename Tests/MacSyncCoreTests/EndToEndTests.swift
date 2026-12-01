@@ -68,7 +68,7 @@ final class EndToEndTests: XCTestCase {
         let pair = SyncPair(name: "My Plugin", localPath: local.path, remotePath: "~/Projects/My Plugin")
 
         // 1. Dry run: nothing must change on disk.
-        let preview = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout)
+        let preview = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout, withSizes: true)
         XCTAssertFalse(FileManager.default.fileExists(atPath: remoteProj.appendingPathComponent("src/main.cpp").path))
         let paths = Set(preview.changes.map(\.path))
         XCTAssertTrue(paths.contains("src/main.cpp"))
@@ -85,13 +85,13 @@ final class EndToEndTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: remoteProj.appendingPathComponent("Builds/remote-only.o").path))
 
         // 3. Now in sync: a second dry run shows no content changes.
-        let again = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout)
+        let again = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout, withSizes: true)
         XCTAssertEqual(again.count(.created) + again.count(.updated) + again.count(.deleted), 0, "\(again.changes)")
 
         // 4. Edit on the "other Mac", then pull it back, with delete turned off.
         try write("main v2 from mini", remoteProj.appendingPathComponent("src/main.cpp"))
         try write("local only", local.appendingPathComponent("notes.txt"))
-        let pullPreview = RsyncParser.parse(try await rsync(pair, .pull, dryRun: true).stdout)
+        let pullPreview = RsyncParser.parse(try await rsync(pair, .pull, dryRun: true).stdout, withSizes: true)
         XCTAssertTrue(pullPreview.changes.contains { $0.path == "src/main.cpp" && $0.kind == .updated })
         XCTAssertEqual(pullPreview.changes(.deleted).map(\.path), ["notes.txt"])
         _ = try await rsync(pair, .pull, dryRun: false, delete: false)
@@ -102,7 +102,7 @@ final class EndToEndTests: XCTestCase {
     func testPushToMissingRemoteFolderCreatesIt() async throws {
         try write("hi", local.appendingPathComponent("a.txt"))
         let pair = SyncPair(name: "x", localPath: local.path, remotePath: "~/Projects/Brand New's Folder")
-        let preview = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout)
+        let preview = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout, withSizes: true)
         XCTAssertEqual(preview.changes(.created).map(\.path), ["a.txt"], "\(preview.changes)")
         _ = try await rsync(pair, .push, dryRun: false)
         let dest = remoteHome.appendingPathComponent("Projects/Brand New's Folder/a.txt")
@@ -114,7 +114,7 @@ final class EndToEndTests: XCTestCase {
         try write("r", remoteProj.appendingPathComponent("r.txt"))
         let target = root.appendingPathComponent("new local")
         let pair = SyncPair(name: "x", localPath: target.path, remotePath: "~/Projects/Remote Only")
-        let preview = RsyncParser.parse(try await rsync(pair, .pull, dryRun: true).stdout)
+        let preview = RsyncParser.parse(try await rsync(pair, .pull, dryRun: true).stdout, withSizes: true)
         XCTAssertTrue(preview.changes.contains { $0.path == "r.txt" })
         _ = try await rsync(pair, .pull, dryRun: false)
         XCTAssertEqual(try String(contentsOf: target.appendingPathComponent("r.txt")), "r")

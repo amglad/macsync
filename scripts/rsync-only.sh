@@ -103,9 +103,23 @@ is_allowed() {
   return 1
 }
 
+# External drives are mounted at /Volumes/<name>. If the drive isn't plugged in, refuse rather
+# than letting rsync create /Volumes/<name>/... as a plain folder on the internal disk.
+check_volume() {
+  local p=$1 name mp
+  [[ $p == /Volumes/?* ]] || return 0
+  name=${${p#/Volumes/}%%/*}
+  mp="/Volumes/$name"
+  [[ -L $mp && ${mp:A} == / ]] && return 0          # the startup disk's alias
+  if [[ ! -d $mp ]] || [[ $(/usr/bin/stat -f %d "$mp") == $(/usr/bin/stat -f %d /Volumes) ]]; then
+    deny "the “$name” drive isn't connected"
+  fi
+}
+
 check_folder() {
   local resolved
   resolved=$(resolve_path "$1") || exit 1
+  check_volume $resolved
   too_broad $resolved && deny "that folder is too broad to sync: $resolved"
   is_allowed $resolved || deny "not an allowed folder on this Mac: $resolved"
   REPLY=$resolved
