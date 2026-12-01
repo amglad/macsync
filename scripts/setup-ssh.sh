@@ -133,7 +133,8 @@ cmd_server() {
   info "Backed up authorized_keys → $backup"
 
   local comment=${parts[3,-1]}
-  local line="restrict,command=\"/bin/zsh -f '$GUARD'\" ${parts[1]} ${parts[2]}${comment:+ $comment}"
+  local line
+  line=$(forced_command_line "${parts[1]} ${parts[2]}${comment:+ $comment}")
   # Drop any existing line for this same key (restricted or not), then add the restricted one.
   local tmp="$AUTH_KEYS.macsync-tmp"
   grep -v -F -- "${parts[2]}" "$AUTH_KEYS" > "$tmp" || true
@@ -148,6 +149,45 @@ cmd_server() {
   info "  scripts/setup-ssh.sh allow ~/Projects/capture"
   info ""
   cmd_sudo_steps
+}
+
+# A label for permission requests ("macsync@iron"), from the key's comment. Letters, digits
+# and @._- only, so it's safe inside the forced command.
+key_label() {
+  local -a w=(${=1})
+  local label=${w[3]-}
+  label=${label//[^A-Za-z0-9@._-]/}
+  print -r -- ${${label[1,64]}:-other-mac}
+}
+
+# The authorized_keys line for a MacSync key: restricted, forced through the guard.
+forced_command_line() {
+  local key=$1
+  print -r -- "restrict,command=\"/bin/zsh -f '$GUARD' --from $(key_label "$key")\" $key"
+}
+
+# Rewrite existing MacSync lines in authorized_keys to the current forced-command format
+# (adds --from <label> for permission requests). Backs up the file first. Idempotent.
+refresh_authorized_keys() {
+  [[ -f $AUTH_KEYS ]] || return 0
+  grep -q 'rsync-only.sh' "$AUTH_KEYS" || return 0
+  local -a out
+  local l changed=0 key new
+  while IFS= read -r l || [[ -n $l ]]; do
+    if [[ $l == restrict,command=*rsync-only.sh* ]]; then
+      key=${l#*\" }                     # everything after the closing quote of command="…"
+      new=$(forced_command_line "$key")
+      [[ $new != $l ]] && changed=1
+      out+=("$new")
+    else
+      out+=("$l")
+    fi
+  done < "$AUTH_KEYS"
+  (( changed )) || return 0
+  cp -p "$AUTH_KEYS" "$AUTH_KEYS.macsync-backup-$(date +%Y%m%d-%H%M%S)"
+  local tmp="$AUTH_KEYS.macsync-tmp"
+  print -r -l -- "${out[@]}" > "$tmp" && chmod 600 "$tmp" && mv "$tmp" "$AUTH_KEYS"
+  info "Updated the other Mac's key entry in authorized_keys (adds the label used for permission requests)."
 }
 
 expand_tilde() {
@@ -170,6 +210,7 @@ cmd_update_guard() {
     chmod 700 "$GUARD"
     info "Updated the rsync-only guard: $GUARD"
   fi
+  refresh_authorized_keys
 }
 
 cmd_allow() {

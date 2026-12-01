@@ -5,6 +5,8 @@ import MacSyncCore
 struct SettingsView: View {
     @Environment(AppModel.self) private var model
     @State private var choosingAllowedFolder = false
+    @State private var openAtLogin = LoginItem.isEnabled
+    @State private var loginItemError: String?
 
     var body: some View {
         @Bindable var model = model
@@ -36,7 +38,10 @@ struct SettingsView: View {
                 ForEach(model.allowedFolders, id: \.self) { folder in
                     HStack {
                         Image(systemName: "lock.open").foregroundStyle(.orange)
-                        Text(abbreviate(folder)).lineLimit(1).truncationMode(.middle)
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(abbreviate(folder)).lineLimit(1).truncationMode(.middle)
+                            Text("Includes all subfolders").font(.caption2).foregroundStyle(.secondary)
+                        }
                         Spacer()
                         Button("Remove") { model.removeAllowedFolder(folder) }
                     }
@@ -50,6 +55,19 @@ struct SettingsView: View {
             } footer: {
                 Text("The other Mac can push to or pull from these folders (and anything inside them), and nothing else. "
                      + "Enforced by the rsync-only guard on this Mac (\(abbreviate(model.allowList.fileURL.path))).")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+
+            Section {
+                Toggle("Open macsync at login", isOn: Binding(
+                    get: { openAtLogin },
+                    set: { on in
+                        do { try LoginItem.set(on); loginItemError = nil } catch { loginItemError = error.localizedDescription }
+                        openAtLogin = LoginItem.isEnabled
+                    }))
+                if let loginItemError { Text(loginItemError).font(.caption).foregroundStyle(.red) }
+            } footer: {
+                Text("macsync needs to be running on this Mac to ask you when the other Mac requests a folder that isn't allowed yet. It stays in the menu bar.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 

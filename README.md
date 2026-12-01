@@ -158,6 +158,19 @@ The other Mac only accepts folders it has allowed. On each Mac, manage them unde
 
 The last 5 folder combinations you synced appear under **Recent**; click one to fill in both fields. Forget one with ×, or all with **Clear**. They're kept in `~/Library/Application Support/MacSync/pairs.json`. Host and user are kept in the app's preferences. Each Mac has its own.
 
+### When a folder isn't allowed yet
+
+If you push to or pull from a folder the other Mac hasn't allowed, nothing is synced. Instead:
+
+- **On the other Mac**, macsync shows a prompt: *"iron wants to push to “~/Sound Library/…” on this Mac."* There's also a notification. You can choose **Allow this folder** (or **Create folder and allow** if it doesn't exist yet), **Allow a parent folder…** (e.g. `~/Sound Library`), **Deny**, or **Decide later**.
+- **On this Mac**, the preview sheet shows *"Waiting for approval on …"*. It re-checks every 5 seconds for 2 minutes and continues to the preview as soon as the folder is allowed. **Try again** re-checks immediately.
+
+Only the person at the receiving Mac can approve a request. A request is just a note in `~/.macsync/requests.tsv` written by the guard, and it grants nothing by itself. Requests are only recorded for folders that could be allowed: never for `~`, `/`, `~/.ssh`, `~/Library`, whole drives, `..` tricks, or other refused commands. Only the 20 most recent requests are kept.
+
+macsync has to be running on the receiving Mac to show the prompt. To keep it running, turn on **Open macsync at login** in Settings (off by default).
+
+**Parent folders cover everything inside them.** Allowing `~/Projects` lets the other Mac sync `~/Projects/anything/at/any/depth`, and each entry in the list says "Includes all subfolders".
+
 ### Large folders (e.g. a sound library)
 
 - rsync compares each file's size and modified date, and only copies files that differ. With a 180 GB library and a few GB of changes, only those few GB are sent. Scanning time depends on the number of files, not their size. It runs twice: once for the preview, once for the sync.
