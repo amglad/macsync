@@ -71,6 +71,13 @@ scripts/setup-ssh.sh client
 
 It asks for a passphrase. Setting one is recommended: it's saved in your macOS keychain, so MacSync can use the key without asking. The command prints a line starting with `ssh-ed25519 …`. That's the **public** key: it isn't secret and can't be used by itself. Copy it to the other Mac with AirDrop, Notes or Messages.
 
+If you have Homebrew's OpenSSH installed, plain `ssh-add` is Homebrew's version, which doesn't support the keychain. MacSync and the setup script always use Apple's `/usr/bin/ssh-add`. To unlock the key by hand (it's saved in the keychain, so this is needed once):
+
+```bash
+/usr/bin/ssh-add --apple-use-keychain ~/.ssh/macsync_ed25519
+/usr/bin/ssh-add -l      # should list macsync@<this Mac>
+```
+
 **3. On the mini: accept the MacBook's key** (and on the MacBook, accept the mini's key)
 
 ```bash

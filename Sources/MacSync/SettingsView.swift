@@ -165,8 +165,21 @@ struct SettingsView: View {
             VStack(alignment: .leading, spacing: 4) {
                 Label("The other Mac didn't accept MacSync's key", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 Text(msg).font(.caption.monospaced()).textSelection(.enabled)
-                Text("On the other Mac, run `scripts/setup-ssh.sh server '<this Mac's public key>'`. Print this Mac's key with `scripts/setup-ssh.sh client`.")
-                    .font(.caption).foregroundStyle(.secondary)
+                if let diag = model.keyDiagnostics, diag.probablyLocked {
+                    Text("Most likely cause: this Mac's MacSync key has a passphrase and is locked, so MacSync can't use it. "
+                         + "In Terminal, run this once and type the key's passphrase (it's saved in your keychain):")
+                        .font(.caption).foregroundStyle(.secondary)
+                    Text(KeyDiagnostics.unlockCommand)
+                        .font(.caption.monospaced()).textSelection(.enabled)
+                } else {
+                    Text("The key is unlocked, so most likely the other Mac doesn't have this Mac's key yet. On the other Mac, run "
+                         + "`scripts/setup-ssh.sh server '<this Mac's public key>'` (print it with `cat ~/.ssh/macsync_ed25519.pub`). "
+                         + "If the key has a passphrase, also make sure it's unlocked: `\(KeyDiagnostics.unlockCommand)`.")
+                        .font(.caption).foregroundStyle(.secondary).textSelection(.enabled)
+                    if let fp = model.keyDiagnostics?.fingerprint {
+                        Text("This Mac's key: \(fp)").font(.caption.monospaced()).foregroundStyle(.secondary).textSelection(.enabled)
+                    }
+                }
             }
         case .result(.unreachable(let msg)):
             VStack(alignment: .leading, spacing: 4) {

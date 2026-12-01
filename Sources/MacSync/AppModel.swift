@@ -54,6 +54,8 @@ final class AppModel {
     var connection: ConnectionStatus = .unknown
     /// Per pair: does the other Mac's guard allow this pair's remote folder?
     var folderChecks: [SyncPair.ID: FolderCheck] = [:]
+    /// Filled in when the other Mac rejects the key, to tell "locked key" from "key not installed".
+    var keyDiagnostics: KeyDiagnostics?
 
     // MARK: Allow list (folders on THIS Mac the other Mac may sync)
 
@@ -167,6 +169,7 @@ final class AppModel {
         }
         connection = .testing
         folderChecks = [:]
+        keyDiagnostics = nil
         let pairs = self.pairs
         Task {
             // 1. Try to run `id` on the other Mac. A locked-down Mac must refuse it.
@@ -176,6 +179,11 @@ final class AppModel {
             )
             guard remote == self.remote else { return } // settings changed meanwhile
             let status = r.map(LockdownStatus.classify) ?? .unreachable("ssh could not be started.")
+            if case .keyNotAccepted = status {
+                let diag = await KeyDiagnostics.check()
+                guard remote == self.remote else { return }
+                keyDiagnostics = diag
+            }
             connection = .result(status)
 
             // 2. Ask the guard whether each pair's remote folder is allowed.
@@ -317,7 +325,11 @@ final class AppModel {
         if lower.contains("macsync-guard: refused") {
             msg += "\n\nThe other Mac refused this folder. On the other Mac, open MacSync › Settings and tick "
                 + "“Allow the other Mac to sync this folder” for it (or run `scripts/setup-ssh.sh allow <folder>` there)."
-        } else if lower.contains("permission denied") || lower.contains("connection refused")
+        } else if lower.contains("permission denied") {
+            msg += "\n\nThe other Mac rejected MacSync's key. If this Mac's key has a passphrase, it may be locked: in Terminal run\n"
+                + "  \(KeyDiagnostics.unlockCommand)\n"
+                + "Otherwise the other Mac doesn't have this Mac's key yet (README › Security setup). Use “Test connection” in Settings for details."
+        } else if lower.contains("connection refused")
             || lower.contains("could not resolve") || lower.contains("timed out") || lower.contains("host key") {
             msg += "\n\nCheck that the other Mac is awake with Remote Login on, and that this Mac's MacSync key is installed there "
                 + "(README › Security setup). Use “Test connection” in Settings."

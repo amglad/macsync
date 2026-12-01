@@ -10,6 +10,9 @@
 #   scripts/setup-ssh.sh test <user@host> [folder]   Check the other Mac is locked down (and folder allowed)
 #   scripts/setup-ssh.sh sudo-steps              Print the System Settings / sudo steps (never run here)
 #
+# Always uses Apple's own tools by full path (/usr/bin/ssh, ssh-add, ssh-keygen): Homebrew's
+# OpenSSH, if installed, doesn't support the macOS keychain options.
+#
 # This script only touches: ~/.ssh/macsync_ed25519(.pub), ~/.ssh/authorized_keys (after making a
 # backup), and ~/.macsync/. It never changes system files, Remote Login or sshd settings.
 
@@ -22,6 +25,9 @@ CONFIG_DIR="$HOME/.macsync"
 GUARD="$CONFIG_DIR/rsync-only.sh"
 ALLOW_FILE="$CONFIG_DIR/allowed-folders"
 AUTH_KEYS="$HOME/.ssh/authorized_keys"
+SSH=/usr/bin/ssh
+SSH_ADD=/usr/bin/ssh-add
+SSH_KEYGEN=/usr/bin/ssh-keygen
 
 bold() { print -P "%B$*%b"; }
 info() { print -r -- "$*"; }
@@ -55,6 +61,16 @@ too_broad() {
   return 1
 }
 
+key_has_passphrase() {
+  ! $SSH_KEYGEN -y -P "" -f "$KEY" >/dev/null 2>&1
+}
+
+key_loaded() {
+  local fp
+  fp=$($SSH_KEYGEN -lf "$KEY.pub" 2>/dev/null | awk '{print $2}')
+  [[ -n $fp ]] && $SSH_ADD -l 2>/dev/null | grep -qF -- "$fp"
+}
+
 cmd_client() {
   mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
   if [[ -f $KEY ]]; then
@@ -63,12 +79,19 @@ cmd_client() {
     bold "Creating MacSync's own SSH key ($KEY)"
     info "You'll be asked for a passphrase. Recommended: set one. It's saved in your macOS keychain"
     info "next, so MacSync can use the key without asking you each time."
-    ssh-keygen -t ed25519 -a 100 -f "$KEY" -C "macsync@$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
+    $SSH_KEYGEN -t ed25519 -a 100 -f "$KEY" -C "macsync@$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
   fi
   chmod 600 "$KEY"
   info ""
-  bold "Saving the key's passphrase in the macOS keychain"
-  ssh-add --apple-use-keychain "$KEY" || info "(Skipped: ssh-add failed. If the key has no passphrase that's fine.)"
+  if key_has_passphrase; then
+    bold "Saving the key's passphrase in the macOS keychain (type the passphrase once more)"
+    $SSH_ADD --apple-use-keychain "$KEY" \
+      || die "couldn't save the passphrase to the keychain. Run: $SSH_ADD --apple-use-keychain $KEY"
+    key_loaded || die "the key still isn't loaded. Run: $SSH_ADD --apple-use-keychain $KEY   then: $SSH_ADD -l"
+    info "✓ Passphrase saved in the keychain and key loaded. MacSync can use it without asking."
+  else
+    info "This key has no passphrase, so there's nothing to save in the keychain."
+  fi
   info ""
   bold "This Mac's MacSync public key (safe to share, it can't be used to log in by itself):"
   info ""
@@ -175,7 +198,14 @@ cmd_list() {
 
 cmd_status() {
   bold "This Mac as a CLIENT (pushing/pulling from here)"
-  if [[ -f $KEY ]]; then info "  key: $KEY ✓"; else info "  key: missing. Run: scripts/setup-ssh.sh client"; fi
+  if [[ -f $KEY ]]; then
+    info "  key: $KEY ✓"
+    if ! key_has_passphrase; then info "  passphrase: none"
+    elif key_loaded; then info "  passphrase: unlocked (loaded from keychain) ✓"
+    else info "  passphrase: key is LOCKED. Run: $SSH_ADD --apple-use-keychain $KEY"; fi
+  else
+    info "  key: missing. Run: scripts/setup-ssh.sh client"
+  fi
   info ""
   bold "This Mac as a SERVER (the other Mac syncing to/from here)"
   if [[ -x $GUARD ]]; then
@@ -212,23 +242,31 @@ cmd_test() {
   [[ -n $dest ]] || die "usage: setup-ssh.sh test <user@host> [remote folder]"
   [[ -f $KEY ]] || die "no MacSync key yet. Run: scripts/setup-ssh.sh client"
   local -a opts=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o PasswordAuthentication=no
-                 -o KbdInteractiveAuthentication=no -o UseKeychain=yes -o StrictHostKeyChecking=accept-new
-                 -o ConnectTimeout=5)
+                 -o KbdInteractiveAuthentication=no -o UseKeychain=yes -o AddKeysToAgent=yes
+                 -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5)
   local out rc
-  out=$(/usr/bin/ssh $opts "$dest" id 2>&1) && rc=0 || rc=$?
+  out=$($SSH $opts "$dest" id 2>&1) && rc=0 || rc=$?
   if (( rc == 0 )); then
     bold "⚠︎ WARNING: the key ran 'id' on $dest. It has FULL shell access:"; info "  $out"; return 1
   elif [[ $out == *macsync-guard:* ]]; then
     bold "✓ Connected to $dest. Locked down: rsync only."
   else
-    bold "✗ Couldn't connect with MacSync's key:"; info "  $out"; return 1
+    bold "✗ Couldn't connect with MacSync's key:"; info "  $out"
+    if [[ $out == *"Permission denied"* ]]; then
+      if key_has_passphrase && ! key_loaded; then
+        info "  Likely cause: this Mac's MacSync key is locked. Run:  $SSH_ADD --apple-use-keychain $KEY"
+      else
+        info "  Likely cause: $dest doesn't have this Mac's key. On $dest run: scripts/setup-ssh.sh server '$(cat "$KEY.pub")'"
+      fi
+    fi
+    return 1
   fi
   if [[ -n $folder ]]; then
     local p=$folder sq="'\\''"
     [[ $p == "~/"* ]] && p=${p#\~/}
     [[ $p == "~" ]] && p=.
     local q="'${p//\'/$sq}'"
-    out=$(/usr/bin/ssh $opts "$dest" "macsync-check $q" 2>&1) && rc=0 || rc=$?
+    out=$($SSH $opts "$dest" "macsync-check $q" 2>&1) && rc=0 || rc=$?
     if (( rc == 0 )); then bold "✓ $folder is allowed on $dest."
     else bold "✗ $folder is NOT allowed on $dest:"; info "  $out"
          info "  On $dest, run: scripts/setup-ssh.sh allow $folder   (or tick it in MacSync there)"; return 1; fi
