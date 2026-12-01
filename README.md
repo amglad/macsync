@@ -88,7 +88,7 @@ This installs the guard in `~/.macsync/`, backs up `~/.ssh/authorized_keys`, and
 
 **4. On each Mac: allow specific folders**
 
-In MacSync › Settings, each folder pair has **"Allow the other Mac to sync this folder"**. The **"Folders on this Mac the other Mac may sync"** list shows what's allowed, with Remove buttons. Or from Terminal:
+In MacSync › Settings › **Allowed folders on this Mac**, click **Add folder…** (and **Remove** to take one away). Or from Terminal:
 
 ```bash
 scripts/setup-ssh.sh allow ~/Projects/capture    # on the mini
@@ -137,13 +137,18 @@ Install Tailscale on both Macs and use the mini's Tailscale name (e.g. `mac-mini
 
 ## Using it
 
-1. Click the menu bar icon, then **Settings…**
-2. Under **Other Mac**, set the host (on the MacBook, the mini's name; on the mini, the MacBook's) and user, then click **Test connection**.
-3. **Add folder pair…**: choose a folder on this Mac, and type its path on the other Mac (`~` works, e.g. `~/Projects/capture`). Optionally add extra exclude patterns.
-4. On the **other** Mac, tick "Allow the other Mac to sync this folder" for its side of the pair.
-5. In the menu bar popover, click **Push** or **Pull**, review the preview, and confirm.
+One-time setup on each Mac: click the menu bar icon › **Settings…**, set **Host** to the other Mac's name (e.g. `iron.local`, shown on that Mac under System Settings › General › Sharing › Local hostname) and **User**, then click **Test connection**.
 
-Pairs are stored in `~/Library/Application Support/MacSync/pairs.json`; host and user in the app's preferences. Each Mac has its own.
+Each sync is a one-off. Nothing has to be saved first:
+
+1. Click the menu bar icon.
+2. **Folder on this Mac:** click **Choose…** or drop a folder from Finder onto the field. (The panel may close while the folder picker is open; your choice is kept, so just click the icon again.)
+3. **Folder on the other Mac:** type its path (`~` works, e.g. `~/Projects/capture`). The clock menu next to it lists recently used folders and "Same path as this Mac's folder".
+4. Click **Push this Mac → other** or **Pull other → this Mac**, review the preview, and confirm.
+
+The other Mac only accepts folders it has allowed. On each Mac, list them under **Settings › Allowed folders on this Mac** (**Add folder…** / **Remove**). If you sync a folder the other Mac hasn't allowed, MacSync says so and tells you to add it there. **Test connection** also checks whether the folder typed in the menu is allowed.
+
+The last 5 folder combinations you synced appear under **Recent** in the menu; click one to fill in both fields. Forget one with ×, or all with **Clear**. They're kept in `~/Library/Application Support/MacSync/pairs.json`. Host and user are kept in the app's preferences. Each Mac has its own.
 
 ### What gets skipped
 

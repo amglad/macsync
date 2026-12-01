@@ -42,18 +42,28 @@ final class AppModel {
     }
     var remote: RemoteSettings { RemoteSettings(host: remoteHost, user: remoteUser) }
 
-    // MARK: Pairs (pairs.json)
+    // MARK: One-off sync form (remembered between launches, nothing else is saved)
 
-    private(set) var pairs: [SyncPair] = []
+    var localPath: String {
+        didSet { UserDefaults.standard.set(localPath, forKey: "quickLocalPath") }
+    }
+    var remotePath: String {
+        didSet { UserDefaults.standard.set(remotePath, forKey: "quickRemotePath"); remoteFolderCheck = nil }
+    }
+
+    /// Last few local/remote combinations, so repeat syncs are one click.
+    /// Stored in ~/Library/Application Support/MacSync/pairs.json (older saved pairs show up here).
+    private(set) var recents: [SyncPair] = []
     var storeError: String?
     private let store = PairStore()
+    static let maxRecents = 5
 
     // MARK: Runtime state
 
     var job: SyncJob?
     var connection: ConnectionStatus = .unknown
-    /// Per pair: does the other Mac's guard allow this pair's remote folder?
-    var folderChecks: [SyncPair.ID: FolderCheck] = [:]
+    /// Does the other Mac allow the "Other Mac" folder currently in the form?
+    var remoteFolderCheck: FolderCheck?
     /// Filled in when the other Mac rejects the key, to tell "locked key" from "key not installed".
     var keyDiagnostics: KeyDiagnostics?
 
@@ -65,12 +75,16 @@ final class AppModel {
     private var runner: ProcessRunner?
 
     init() {
-        remoteHost = UserDefaults.standard.string(forKey: "remoteHost") ?? "mac-mini.local"
+        let host = UserDefaults.standard.string(forKey: "remoteHost")
+        remoteHost = (host == nil || host == "mac-mini.local") ? "" : host!
         remoteUser = UserDefaults.standard.string(forKey: "remoteUser") ?? NSUserName()
+        localPath = UserDefaults.standard.string(forKey: "quickLocalPath") ?? ""
+        remotePath = UserDefaults.standard.string(forKey: "quickRemotePath") ?? ""
         do {
-            pairs = try store.load()
+            recents = Array(try store.load().prefix(Self.maxRecents))
         } catch {
-            storeError = "Couldn't read \(store.fileURL.path): \(error.localizedDescription)"
+            // An unreadable old file just means no recents; it's overwritten on the next sync.
+            recents = []
         }
         refreshAllowList()
     }
@@ -79,25 +93,9 @@ final class AppModel {
         allowedFolders = allowList.load()
     }
 
-    func isAllowedForOtherMac(_ pair: SyncPair) -> Bool {
-        _ = allowedFolders // re-evaluate when the list changes
-        return !pair.localPath.isEmpty && allowList.allows(pair.localPath)
-    }
-
-    /// Adds or removes this pair's local folder from ~/.macsync/allowed-folders.
-    func setAllowedForOtherMac(_ pair: SyncPair, _ allowed: Bool) {
+    func addAllowedFolder(_ path: String) {
         do {
-            if allowed {
-                try allowList.add(pair.localPath)
-            } else {
-                // Remove the exact entry (and any entry resolving to the same folder).
-                try allowList.remove(pair.localPath)
-                if allowList.allows(pair.localPath) {
-                    allowListError = "Still allowed through a parent folder in the list. Remove that entry below."
-                    refreshAllowList()
-                    return
-                }
-            }
+            try allowList.add(path)
             allowListError = nil
         } catch {
             allowListError = error.localizedDescription
@@ -115,8 +113,6 @@ final class AppModel {
         refreshAllowList()
     }
 
-    var pairsFilePath: String { store.fileURL.path }
-
     var isBusy: Bool {
         guard let job else { return false }
         switch job.phase {
@@ -125,34 +121,43 @@ final class AppModel {
         }
     }
 
-    // MARK: Pair editing
+    // MARK: Recents
 
-    func upsert(_ pair: SyncPair) {
-        if let i = pairs.firstIndex(where: { $0.id == pair.id }) {
-            pairs[i] = pair
-        } else {
-            pairs.append(pair)
-        }
-        persist()
+    func useRecent(_ pair: SyncPair) {
+        localPath = pair.localPath
+        remotePath = pair.remotePath
     }
 
-    func delete(_ pair: SyncPair) {
-        pairs.removeAll { $0.id == pair.id }
-        persist()
+    func removeRecent(_ pair: SyncPair) {
+        recents.removeAll { $0.id == pair.id }
+        persistRecents()
     }
 
-    func move(from source: IndexSet, to destination: Int) {
-        pairs.move(fromOffsets: source, toOffset: destination)
-        persist()
+    func clearRecents() {
+        recents = []
+        persistRecents()
     }
 
-    private func persist() {
+    private func remember(_ pair: SyncPair) {
+        recents.removeAll { $0.localPath == pair.localPath && $0.remotePath == pair.remotePath }
+        recents.insert(pair, at: 0)
+        recents = Array(recents.prefix(Self.maxRecents))
+        persistRecents()
+    }
+
+    private func persistRecents() {
         do {
-            try store.save(pairs)
+            try store.save(recents)
             storeError = nil
         } catch {
-            storeError = "Couldn't save pairs: \(error.localizedDescription)"
+            storeError = "Couldn't save recent syncs: \(error.localizedDescription)"
         }
+    }
+
+    /// Other-Mac paths used before, for the dropdown.
+    var recentRemotePaths: [String] {
+        var seen = Set<String>()
+        return recents.map(\.remotePath).filter { seen.insert($0).inserted }
     }
 
     // MARK: Connection test
@@ -168,9 +173,9 @@ final class AppModel {
             return
         }
         connection = .testing
-        folderChecks = [:]
+        remoteFolderCheck = nil
         keyDiagnostics = nil
-        let pairs = self.pairs
+        let folder = remotePath.trimmingCharacters(in: .whitespaces)
         Task {
             // 1. Try to run `id` on the other Mac. A locked-down Mac must refuse it.
             let r = try? await ProcessRunner().run(
@@ -186,17 +191,30 @@ final class AppModel {
             }
             connection = .result(status)
 
-            // 2. Ask the guard whether each pair's remote folder is allowed.
-            guard status == .lockedDown else { return }
-            for pair in pairs {
-                let c = try? await ProcessRunner().run(
-                    executable: RsyncCommand.sshPath,
-                    arguments: RsyncCommand.checkFolderArguments(remotePath: pair.remotePath, remote: remote)
-                )
-                guard remote == self.remote else { return }
-                folderChecks[pair.id] = c.map(FolderCheck.classify) ?? .unknown("ssh could not be started.")
-            }
+            // 2. Ask the guard whether the "Other Mac" folder in the menu is allowed.
+            guard status == .lockedDown, !folder.isEmpty else { return }
+            let c = try? await ProcessRunner().run(
+                executable: RsyncCommand.sshPath,
+                arguments: RsyncCommand.checkFolderArguments(remotePath: folder, remote: remote)
+            )
+            guard remote == self.remote, folder == self.remotePath.trimmingCharacters(in: .whitespaces) else { return }
+            remoteFolderCheck = c.map(FolderCheck.classify) ?? .unknown("ssh could not be started.")
         }
+    }
+
+    // MARK: One-off sync
+
+    func start(_ direction: SyncDirection) {
+        let local = (localPath.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
+        let remote = remotePath.trimmingCharacters(in: .whitespaces)
+        let pair = SyncPair(name: (local as NSString).lastPathComponent, localPath: local, remotePath: remote)
+        if direction == .push, !local.isEmpty, !FileManager.default.fileExists(atPath: local) {
+            var job = SyncJob(pair: pair, direction: direction, remote: self.remote)
+            job.phase = .finished(success: false, message: "\(local) doesn't exist on this Mac, so there's nothing to push.")
+            self.job = job
+            return
+        }
+        startPreview(pair: pair, direction: direction)
     }
 
     // MARK: Sync
@@ -230,7 +248,7 @@ final class AppModel {
                 } else if result.succeeded {
                     self.job?.phase = .previewReady(RsyncParser.parse(result.stdout))
                 } else {
-                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result))
+                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
                 }
             } catch {
                 guard self.job?.id == jobID else { return }
@@ -244,6 +262,7 @@ final class AppModel {
         guard let job, case .previewReady(let preview) = job.phase else { return }
         let jobID = job.id
         let expected = preview.expectedLineCount(includeDeletes: job.allowDelete)
+        remember(job.pair)
         self.job?.phase = .syncing(done: 0, expected: expected, preview: preview)
 
         let args = RsyncCommand.arguments(pair: job.pair, remote: job.remote, direction: job.direction, dryRun: false, delete: job.allowDelete)
@@ -266,7 +285,7 @@ final class AppModel {
                     let msg = "Done: \(done.count(.created)) new, \(done.count(.updated)) changed, \(done.count(.deleted)) deleted."
                     self.job?.phase = .finished(success: true, message: msg)
                 } else {
-                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result))
+                    self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
                 }
             } catch {
                 guard self.job?.id == jobID else { return }
@@ -304,7 +323,7 @@ final class AppModel {
                 + "Run `scripts/setup-ssh.sh client` in Terminal (see README › Security setup)."
         }
         if pair.localPath.isEmpty || pair.remotePath.trimmingCharacters(in: .whitespaces).isEmpty {
-            return "This pair needs both a local and a remote folder."
+            return "Choose a folder on this Mac and type the folder on the other Mac first."
         }
         var isDir: ObjCBool = false
         let local = (pair.localPath as NSString).expandingTildeInPath
@@ -314,7 +333,7 @@ final class AppModel {
         return nil
     }
 
-    static func describeFailure(_ result: ProcessResult) -> String {
+    static func describeFailure(_ result: ProcessResult, host: String = "", remotePath: String = "") -> String {
         let err = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
         var msg = "rsync failed (exit code \(result.exitCode))."
         if !err.isEmpty {
@@ -323,8 +342,8 @@ final class AppModel {
         }
         let lower = err.lowercased()
         if lower.contains("macsync-guard: refused") {
-            msg += "\n\nThe other Mac refused this folder. On the other Mac, open MacSync › Settings and tick "
-                + "“Allow the other Mac to sync this folder” for it (or run `scripts/setup-ssh.sh allow <folder>` there)."
+            msg += "\n\n\(host.isEmpty ? "The other Mac" : host) hasn't allowed \(remotePath). On that Mac, open MacSync › Settings › "
+                + "Allowed folders and add it (or run `scripts/setup-ssh.sh allow <folder>` there)."
         } else if lower.contains("permission denied") {
             msg += "\n\nThe other Mac rejected MacSync's key. If this Mac's key has a passphrase, it may be locked: in Terminal run\n"
                 + "  \(KeyDiagnostics.unlockCommand)\n"

@@ -40,8 +40,7 @@ ensure_config_dir() {
     cat > "$ALLOW_FILE" <<'EOF'
 # MacSync: folders on this Mac that the OTHER Mac may push to / pull from over SSH.
 # One absolute path per line. Anything inside a listed folder is included.
-# Empty = nothing allowed. Edit with MacSync's "Allow the other Mac to sync this folder"
-# checkbox or `scripts/setup-ssh.sh allow|disallow <folder>`.
+# Empty = nothing allowed. Edit with MacSync › Settings › Allowed folders or `scripts/setup-ssh.sh allow|disallow <folder>`.
 EOF
     chmod 600 "$ALLOW_FILE"
   fi
@@ -144,7 +143,7 @@ cmd_server() {
   info "  $line"
   info ""
   info "That key can now ONLY run rsync on folders you allow. Nothing is allowed yet."
-  info "Allow folders with MacSync › Settings › “Allow the other Mac to sync this folder”, or:"
+  info "Allow folders with MacSync › Settings › Allowed folders › Add folder…, or:"
   info "  scripts/setup-ssh.sh allow ~/Projects/capture"
   info ""
   cmd_sudo_steps
