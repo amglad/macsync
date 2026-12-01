@@ -31,6 +31,8 @@ After that, to install or update, just double-click **Install or Update macsync.
 
 macsync opens its window when it starts and lives in the ⟳ menu bar icon afterwards. To start it at login, add it in **System Settings › General › Login Items**.
 
+The app icon is drawn by `scripts/make-icon.swift`. Run `swift scripts/make-icon.swift` to regenerate `Resources/AppIcon.icns` and `docs/icon-preview.png`.
+
 For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-select` points at Command Line Tools, prefix those commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
 ## Security: how macsync uses SSH

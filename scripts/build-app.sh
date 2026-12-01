@@ -26,6 +26,7 @@ echo "==> Assembling $APP"
 rm -rf "$APP" "$ROOT/MacSync.app"   # older builds used a capitalised name
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/macsync"
+cp "$ROOT/Resources/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"   # made by scripts/make-icon.swift
 
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -36,6 +37,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
     <key>CFBundleDisplayName</key>      <string>macsync</string>
     <key>CFBundleIdentifier</key>       <string>com.mitchglad.MacSync</string>  <!-- unchanged so settings persist -->
     <key>CFBundleExecutable</key>       <string>macsync</string>
+    <key>CFBundleIconFile</key>         <string>AppIcon</string>
     <key>CFBundlePackageType</key>      <string>APPL</string>
     <key>CFBundleShortVersionString</key><string>0.1</string>
     <key>CFBundleVersion</key>          <string>${VERSION}</string>
