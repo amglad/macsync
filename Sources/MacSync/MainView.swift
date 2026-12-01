@@ -108,7 +108,7 @@ struct MainView: View {
 
     private var header: some View {
         HStack {
-            Text("MacSync").font(.title2.weight(.semibold))
+            Text("macsync").font(.title2.weight(.semibold))
             Spacer()
             if model.remoteHost.isEmpty {
                 Button("Set other Mac…") { openWindow.activating(WindowID.settings) }

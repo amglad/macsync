@@ -1,4 +1,4 @@
-# MacSync
+# macsync
 
 A small personal menu bar app to keep project folders in sync between two Macs, such as a Mac mini at home and a MacBook Pro you take with you.
 
@@ -7,7 +7,7 @@ You choose the direction every time, from either Mac:
 - **Push (this Mac → other):** make the other Mac's folder match this one.
 - **Pull (other → this Mac):** make this Mac's folder match the other one.
 
-Every sync starts with a **dry run**. The preview lists what will be created, changed and **deleted**, with counts, and nothing is touched until you click **Push Now** / **Pull Now**. Under the hood it runs Apple's built-in `/usr/bin/rsync` over Apple's built-in `/usr/bin/ssh`. MacSync installs nothing else.
+Every sync starts with a **dry run**. The preview lists what will be created, changed and **deleted**, with counts, and nothing is touched until you click **Push Now** / **Pull Now**. Under the hood it runs Apple's built-in `/usr/bin/rsync` over Apple's built-in `/usr/bin/ssh`. macsync installs nothing else.
 
 It's meant for carrying **uncommitted work** between machines. `.git/`, `.env` and other untracked files are synced on purpose. Build output is skipped.
 
@@ -24,22 +24,22 @@ It's meant for carrying **uncommitted work** between machines. `.git/`, `.env` a
 ```bash
 git clone https://github.com/amglad/macsync.git ~/Projects/macsync
 cd ~/Projects/macsync
-scripts/build-app.sh --install   # builds MacSync.app, copies it to /Applications and opens it
+scripts/build-app.sh --install   # builds macsync.app, copies it to /Applications and opens it
 ```
 
-After that, to install or update, just double-click **Install or Update MacSync.command** in the repo folder in Finder. It pulls the latest `main` (skipped if you have local edits or are on another branch), builds, and reinstalls the app. Your pairs, settings and keys are untouched.
+After that, to install or update, just double-click **Install or Update macsync.command** in the repo folder in Finder. It pulls the latest `main` (skipped if you have local edits or are on another branch), builds, and reinstalls the app. Your pairs, settings and keys are untouched.
 
-MacSync opens its window when it starts and lives in the ⟳ menu bar icon afterwards. To start it at login, add it in **System Settings › General › Login Items**.
+macsync opens its window when it starts and lives in the ⟳ menu bar icon afterwards. To start it at login, add it in **System Settings › General › Login Items**.
 
 For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-select` points at Command Line Tools, prefix those commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
-## Security: how MacSync uses SSH
+## Security: how macsync uses SSH
 
 ### In plain language
 
-- Each Mac gets **its own MacSync key** (`~/.ssh/macsync_ed25519`), separate from any other SSH key. MacSync uses only that key, never passwords and never other keys.
-- Each Mac lets the **other Mac's** MacSync key in, but **locked down**:
-  - The key's line in `~/.ssh/authorized_keys` starts with `restrict,command="…rsync-only.sh"`. `restrict` turns off terminals and port, agent and X11 forwarding. `command=` means that whatever the other Mac asks to run, macOS runs MacSync's guard script instead.
+- Each Mac gets **its own macsync key** (`~/.ssh/macsync_ed25519`), separate from any other SSH key. macsync uses only that key, never passwords and never other keys.
+- Each Mac lets the **other Mac's** macsync key in, but **locked down**:
+  - The key's line in `~/.ssh/authorized_keys` starts with `restrict,command="…rsync-only.sh"`. `restrict` turns off terminals and port, agent and X11 forwarding. `command=` means that whatever the other Mac asks to run, macOS runs macsync's guard script instead.
   - The guard (`~/.macsync/rsync-only.sh`, source in [`scripts/rsync-only.sh`](scripts/rsync-only.sh)) only lets **rsync** run, only with a short list of safe options, and only on folders you've **explicitly allowed** on that Mac.
 - The allow list (`~/.macsync/allowed-folders`) **starts empty**, so nothing is allowed. You add specific project folders, for example `~/capture` on the MacBook and `~/Projects/capture` on the mini. Broad entries are refused: `/`, your home folder, `/Users`, `/Volumes`, a whole drive, `~/.ssh`, `~/Library`.
 
@@ -54,24 +54,24 @@ For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-sel
 
 Every allowed or refused request is logged in `~/.macsync/guard.log`.
 
-**Honest limits:** nothing is 100% secure. Within allowed folders, the key can overwrite or delete files, which is what syncing means; Time Machine covers mistakes. Anything already running as you on a Mac, such as malware or an AI agent with shell access, could use that Mac's MacSync key, but it would get only the access above, not a shell on the other Mac. The guard relies on rsync itself behaving correctly inside the allowed folders.
+**Honest limits:** nothing is 100% secure. Within allowed folders, the key can overwrite or delete files, which is what syncing means; Time Machine covers mistakes. Anything already running as you on a Mac, such as malware or an AI agent with shell access, could use that Mac's macsync key, but it would get only the access above, not a shell on the other Mac. The guard relies on rsync itself behaving correctly inside the allowed folders.
 
 ### Setup, step by step
 
 Both Macs push and pull, so each Mac does the **client** part (its own key) and the **server** part (accepting the other Mac's key). Below, "MacBook" and "mini" can be swapped. Do the same in both directions.
 
-**1. On both Macs: build and install MacSync** (see above).
+**1. On both Macs: build and install macsync** (see above).
 
-**2. On both Macs: create MacSync's key**
+**2. On both Macs: create macsync's key**
 
 ```bash
 cd ~/Projects/macsync
 scripts/setup-ssh.sh client
 ```
 
-It asks for a passphrase. Setting one is recommended: it's saved in your macOS keychain, so MacSync can use the key without asking. The command prints a line starting with `ssh-ed25519 …`. That's the **public** key: it isn't secret and can't be used by itself. Copy it to the other Mac with AirDrop, Notes or Messages.
+It asks for a passphrase. Setting one is recommended: it's saved in your macOS keychain, so macsync can use the key without asking. The command prints a line starting with `ssh-ed25519 …`. That's the **public** key: it isn't secret and can't be used by itself. Copy it to the other Mac with AirDrop, Notes or Messages.
 
-If you have Homebrew's OpenSSH installed, plain `ssh-add` is Homebrew's version, which doesn't support the keychain. MacSync and the setup script always use Apple's `/usr/bin/ssh-add`. To unlock the key by hand (it's saved in the keychain, so this is needed once):
+If you have Homebrew's OpenSSH installed, plain `ssh-add` is Homebrew's version, which doesn't support the keychain. macsync and the setup script always use Apple's `/usr/bin/ssh-add`. To unlock the key by hand (it's saved in the keychain, so this is needed once):
 
 ```bash
 /usr/bin/ssh-add --apple-use-keychain ~/.ssh/macsync_ed25519
@@ -88,7 +88,7 @@ This installs the guard in `~/.macsync/`, backs up `~/.ssh/authorized_keys`, and
 
 **4. On each Mac: allow specific folders**
 
-In MacSync › Settings › **Allowed folders on this Mac**, click **Add folder…** (and **Remove** to take one away). Or from Terminal:
+In macsync › Settings › **Allowed folders on this Mac**, click **Add folder…** (and **Remove** to take one away). Or from Terminal:
 
 ```bash
 scripts/setup-ssh.sh allow ~/Projects/capture    # on the mini
@@ -97,7 +97,7 @@ scripts/setup-ssh.sh list
 scripts/setup-ssh.sh disallow ~/Projects/capture
 ```
 
-**5. On each Mac: the steps that need you (MacSync never does these itself)**
+**5. On each Mac: the steps that need you (macsync never does these itself)**
 
 `scripts/setup-ssh.sh sudo-steps` prints these again.
 
@@ -111,7 +111,7 @@ scripts/setup-ssh.sh disallow ~/Projects/capture
 
 **6. Check it**
 
-In MacSync › Settings › **Test connection**, you should see **"Connected. Locked down: rsync only ✓"**, plus a line for each pair saying whether the other Mac allows that folder. If you see **"Warning: this key has FULL shell access"**, the key was added without the guard; re-run step 3 on the other Mac.
+In macsync › Settings › **Test connection**, you should see **"Connected. Locked down: rsync only ✓"**, plus a line for each pair saying whether the other Mac allows that folder. If you see **"Warning: this key has FULL shell access"**, the key was added without the guard; re-run step 3 on the other Mac.
 
 From Terminal:
 
@@ -124,7 +124,7 @@ The first connection to a Mac records its identity (host key). If that identity 
 
 ### Keeping the guard up to date
 
-"Install or Update MacSync.command" also refreshes this Mac's installed guard (`~/.macsync/rsync-only.sh`) from the repo. To do it by hand, run `scripts/setup-ssh.sh update-guard`.
+"Install or Update macsync.command" also refreshes this Mac's installed guard (`~/.macsync/rsync-only.sh`) from the repo. To do it by hand, run `scripts/setup-ssh.sh update-guard`.
 
 ### Revoking access
 
@@ -132,16 +132,16 @@ Any of these, on the Mac you want to protect:
 
 - **Turn off Remote Login** (System Settings › General › Sharing). This blocks everything immediately.
 - **Remove the other Mac's key:** delete the line containing `rsync-only.sh` from `~/.ssh/authorized_keys`. Backups are next to it as `authorized_keys.macsync-backup-*`.
-- **Remove a folder:** untick it in MacSync, or run `scripts/setup-ssh.sh disallow <folder>`.
+- **Remove a folder:** untick it in macsync, or run `scripts/setup-ssh.sh disallow <folder>`.
 - **Lost MacBook:** on the mini, remove the MacBook's key line, or turn off Remote Login.
 
 ### Using it away from home (Tailscale)
 
-Install Tailscale on both Macs and use the mini's Tailscale name (e.g. `mac-mini` or `mac-mini.tailXXXX.ts.net`) as the host in MacSync. It works at home too. Everything above still applies, and Tailscale adds its own encryption and limits who can reach the Mac at all. Optionally, use Tailscale's access controls to allow only your MacBook to reach the mini on port 22. Make sure the mini doesn't sleep (System Settings › Energy).
+Install Tailscale on both Macs and use the mini's Tailscale name (e.g. `mac-mini` or `mac-mini.tailXXXX.ts.net`) as the host in macsync. It works at home too. Everything above still applies, and Tailscale adds its own encryption and limits who can reach the Mac at all. Optionally, use Tailscale's access controls to allow only your MacBook to reach the mini on port 22. Make sure the mini doesn't sleep (System Settings › Energy).
 
 ## Using it
 
-MacSync opens as a normal window when you start it. Afterwards it stays in the menu bar: click the ⟳ icon › **Open MacSync**. A Dock icon shows while a window is open, and closing the window doesn't quit the app (use the menu bar icon › **Quit MacSync**).
+macsync opens as a normal window when you start it. Afterwards it stays in the menu bar: click the ⟳ icon › **Open macsync**. A Dock icon shows while a window is open, and closing the window doesn't quit the app (use the menu bar icon › **Quit macsync**).
 
 One-time setup on each Mac: menu bar icon › **Settings…**. Set **Host** to the other Mac's name (e.g. `iron.local`, shown on that Mac under System Settings › General › Sharing › Local hostname) and **User**, then click **Test connection**.
 
@@ -152,7 +152,7 @@ Each sync is a one-off; nothing has to be saved first:
 3. Click **Push this Mac → other** or **Pull other → this Mac**. A preview sheet opens on the window.
 4. Review the preview and confirm. Progress and the result appear in the same sheet.
 
-The other Mac only accepts folders it has allowed. On each Mac, manage them under **Settings › Allowed folders on this Mac** (**Add folder…** / **Remove**). If you sync a folder the other Mac hasn't allowed, MacSync says so and tells you to add it there. **Test connection** also checks whether the folder typed in the window is allowed.
+The other Mac only accepts folders it has allowed. On each Mac, manage them under **Settings › Allowed folders on this Mac** (**Add folder…** / **Remove**). If you sync a folder the other Mac hasn't allowed, macsync says so and tells you to add it there. **Test connection** also checks whether the folder typed in the window is allowed.
 
 The last 5 folder combinations you synced appear under **Recent**; click one to fill in both fields. Forget one with ×, or all with **Clear**. They're kept in `~/Library/Application Support/MacSync/pairs.json`. Host and user are kept in the app's preferences. Each Mac has its own.
 
@@ -161,8 +161,8 @@ The last 5 folder combinations you synced appear under **Recent**; click one to 
 - rsync compares each file's size and modified date, and only copies files that differ. With a 180 GB library and a few GB of changes, only those few GB are sent. Scanning time depends on the number of files, not their size. It runs twice: once for the preview, once for the sync.
 - The preview shows totals, e.g. **"4.3 GB to copy · 1.1 GB to delete"**, and sizes per file. Progress during the sync is shown in GB.
 - **Big-deletion check:** if a sync would delete more than 100 items, or more than 10% of the target (and at least 5 items), the preview shows a red warning. **Push/Pull Now** stays disabled until you tick **"I understand N items will be deleted"**. This catches pushing from an incomplete or wrong folder, which would otherwise wipe the other copy.
-- **External drives:** you can allow a folder on a drive, e.g. `/Volumes/Samples/Library` (a whole drive can't be allowed). If the drive isn't plugged in, MacSync refuses with "the “Samples” drive isn't connected". This happens on this Mac before anything runs, and on the other Mac in the guard. So nothing gets written into a stray `/Volumes/...` folder on the internal disk.
-- For a very large first copy, use Ethernet or a Thunderbolt cable between the Macs, or copy with an external drive first. Keeping modified dates intact (Finder copies do) lets MacSync skip those files afterwards.
+- **External drives:** you can allow a folder on a drive, e.g. `/Volumes/Samples/Library` (a whole drive can't be allowed). If the drive isn't plugged in, macsync refuses with "the “Samples” drive isn't connected". This happens on this Mac before anything runs, and on the other Mac in the guard. So nothing gets written into a stray `/Volumes/...` folder on the internal disk.
+- For a very large first copy, use Ethernet or a Thunderbolt cable between the Macs, or copy with an external drive first. Keeping modified dates intact (Finder copies do) lets macsync skip those files afterwards.
 
 ### What gets skipped
 

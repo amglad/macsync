@@ -1,5 +1,5 @@
 #!/bin/bash
-# Double-click in Finder to install MacSync, or update it to the latest version.
+# Double-click in Finder to install macsync, or update it to the latest version.
 # It pulls the newest code from GitHub (main), builds the app, and installs it
 # into /Applications, replacing and relaunching any running copy.
 # Your sync pairs, settings and SSH keys are not touched.
@@ -12,12 +12,12 @@ finish() {
     exit "$1"
 }
 
-echo "MacSync: install / update"
+echo "macsync: install / update"
 echo "========================="
 echo
 
 if ! xcode-select -p >/dev/null 2>&1 && [[ ! -d /Applications/Xcode.app ]]; then
-    echo "Xcode is needed to build MacSync. Install it from the App Store, open it once, then run this again."
+    echo "Xcode is needed to build macsync. Install it from the App Store, open it once, then run this again."
     finish 1
 fi
 
@@ -38,7 +38,7 @@ if scripts/build-app.sh --install; then
     # Keep this Mac's rsync-only guard in step with the app (only if it's been set up).
     /bin/zsh -f scripts/setup-ssh.sh update-guard || true
     echo
-    echo "Done. MacSync is installed and running; look for its icon in the menu bar."
+    echo "Done. macsync is installed and running; look for its icon in the menu bar."
     finish 0
 else
     echo

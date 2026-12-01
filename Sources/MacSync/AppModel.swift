@@ -359,7 +359,7 @@ final class AppModel {
             return "Set the other Mac's host name in Settings first."
         }
         if !RsyncCommand.keyExists {
-            return "MacSync's SSH key (\(abbreviateTilde(RsyncCommand.keyPath))) doesn't exist yet. "
+            return "macsync's SSH key (\(abbreviateTilde(RsyncCommand.keyPath))) doesn't exist yet. "
                 + "Run `scripts/setup-ssh.sh client` in Terminal (see README › Security setup)."
         }
         if pair.localPath.isEmpty || pair.remotePath.trimmingCharacters(in: .whitespaces).isEmpty {
@@ -384,15 +384,15 @@ final class AppModel {
         if lower.contains("macsync-guard: refused"), lower.contains("isn't connected") {
             msg += "\n\nThat drive isn't plugged in to \(host.isEmpty ? "the other Mac" : host). Connect it there and try again."
         } else if lower.contains("macsync-guard: refused") {
-            msg += "\n\n\(host.isEmpty ? "The other Mac" : host) hasn't allowed \(remotePath). On that Mac, open MacSync › Settings › "
+            msg += "\n\n\(host.isEmpty ? "The other Mac" : host) hasn't allowed \(remotePath). On that Mac, open macsync › Settings › "
                 + "Allowed folders and add it (or run `scripts/setup-ssh.sh allow <folder>` there)."
         } else if lower.contains("permission denied") {
-            msg += "\n\nThe other Mac rejected MacSync's key. If this Mac's key has a passphrase, it may be locked: in Terminal run\n"
+            msg += "\n\nThe other Mac rejected macsync's key. If this Mac's key has a passphrase, it may be locked: in Terminal run\n"
                 + "  \(KeyDiagnostics.unlockCommand)\n"
                 + "Otherwise the other Mac doesn't have this Mac's key yet (README › Security setup). Use “Test connection” in Settings for details."
         } else if lower.contains("connection refused")
             || lower.contains("could not resolve") || lower.contains("timed out") || lower.contains("host key") {
-            msg += "\n\nCheck that the other Mac is awake with Remote Login on, and that this Mac's MacSync key is installed there "
+            msg += "\n\nCheck that the other Mac is awake with Remote Login on, and that this Mac's macsync key is installed there "
                 + "(README › Security setup). Use “Test connection” in Settings."
         }
         return msg
