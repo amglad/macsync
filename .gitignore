@@ -5,6 +5,7 @@ Package.resolved
 
 # Built app
 MacSync.app/
+macsync.app/
 *.dSYM/
 
 # Xcode

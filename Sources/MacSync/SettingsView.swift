@@ -12,7 +12,7 @@ struct SettingsView: View {
             Section {
                 TextField("Host", text: $model.remoteHost, prompt: Text("other-mac.local"))
                 TextField("User", text: $model.remoteUser, prompt: Text(NSUserName()))
-                LabeledContent("MacSync key") {
+                LabeledContent("macsync key") {
                     Text(RsyncCommand.keyExists ? abbreviateTilde(RsyncCommand.keyPath) : "Not set up yet")
                         .foregroundStyle(RsyncCommand.keyExists ? Color.secondary : Color.orange)
                 }
@@ -24,7 +24,7 @@ struct SettingsView: View {
             } header: {
                 Text("Other Mac")
             } footer: {
-                Text("Host is the other Mac's name, e.g. iron.local (System Settings › General › Sharing › Local hostname). MacSync only uses its own key and never passwords. Test connection checks that the key is locked down to rsync on the other Mac, and whether the menu's “Folder on the other Mac” is allowed there.")
+                Text("Host is the other Mac's name, e.g. iron.local (System Settings › General › Sharing › Local hostname). macsync only uses its own key and never passwords. Test connection checks that the key is locked down to rsync on the other Mac, and whether the menu's “Folder on the other Mac” is allowed there.")
                     .font(.caption).foregroundStyle(.secondary)
             }
 
@@ -93,7 +93,7 @@ struct ConnectionReportView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Label("\(model.remoteHost) hasn't allowed \(path)", systemImage: "hand.raised.fill")
                     .foregroundStyle(.orange)
-                Text("On that Mac, open MacSync › Settings › Allowed folders and add it. (\(reason))")
+                Text("On that Mac, open macsync › Settings › Allowed folders and add it. (\(reason))")
                     .foregroundStyle(.secondary)
             }
             .font(.caption)
@@ -112,14 +112,14 @@ struct ConnectionReportView: View {
             ProgressView().controlSize(.small)
         case .noKey:
             VStack(alignment: .leading, spacing: 4) {
-                Label("No MacSync key on this Mac yet", systemImage: "key.slash").foregroundStyle(.orange)
-                Text("In Terminal, run `scripts/setup-ssh.sh client` from the MacSync folder, then install the printed key on the other Mac (README › Security setup).")
+                Label("No macsync key on this Mac yet", systemImage: "key.slash").foregroundStyle(.orange)
+                Text("In Terminal, run `scripts/setup-ssh.sh client` from the macsync folder, then install the printed key on the other Mac (README › Security setup).")
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .result(.lockedDown):
             VStack(alignment: .leading, spacing: 2) {
                 Label("Connected. Locked down: rsync only ✓", systemImage: "lock.shield.fill").foregroundStyle(.green)
-                Text("The other Mac accepted MacSync's key and refused to run anything except rsync on allowed folders.")
+                Text("The other Mac accepted macsync's key and refused to run anything except rsync on allowed folders.")
                     .font(.caption).foregroundStyle(.secondary)
             }
         case .result(.fullShell(let output)):
@@ -133,10 +133,10 @@ struct ConnectionReportView: View {
             }
         case .result(.keyNotAccepted(let msg)):
             VStack(alignment: .leading, spacing: 4) {
-                Label("The other Mac didn't accept MacSync's key", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
+                Label("The other Mac didn't accept macsync's key", systemImage: "xmark.octagon.fill").foregroundStyle(.red)
                 Text(msg).font(.caption.monospaced()).textSelection(.enabled)
                 if let diag = model.keyDiagnostics, diag.probablyLocked {
-                    Text("Most likely cause: this Mac's MacSync key has a passphrase and is locked, so MacSync can't use it. "
+                    Text("Most likely cause: this Mac's macsync key has a passphrase and is locked, so macsync can't use it. "
                          + "In Terminal, run this once and type the key's passphrase (it's saved in your keychain):")
                         .font(.caption).foregroundStyle(.secondary)
                     Text(KeyDiagnostics.unlockCommand)

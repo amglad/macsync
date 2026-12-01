@@ -14,9 +14,9 @@ public struct AllowList: Sendable {
     }
 
     public static let header = """
-    # MacSync: folders on this Mac that the OTHER Mac may push to / pull from over SSH.
+    # macsync: folders on this Mac that the OTHER Mac may push to / pull from over SSH.
     # One absolute path per line. Anything inside a listed folder is included.
-    # Empty = nothing allowed. Edit with MacSync › Settings › Allowed folders or `scripts/setup-ssh.sh allow|disallow <folder>`.
+    # Empty = nothing allowed. Edit with macsync › Settings › Allowed folders or `scripts/setup-ssh.sh allow|disallow <folder>`.
     """
 
     public func load() -> [String] {

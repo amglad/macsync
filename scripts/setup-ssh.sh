@@ -1,5 +1,5 @@
 #!/bin/zsh -f
-# MacSync SSH setup. Run it on BOTH Macs (each Mac is a client and a server).
+# macsync SSH setup. Run it on BOTH Macs (each Mac is a client and a server).
 #
 #   scripts/setup-ssh.sh client                  Create this Mac's MacSync key and print its public key
 #   scripts/setup-ssh.sh server '<public key>'   Let the OTHER Mac's key in, locked to rsync on allowed folders
@@ -39,9 +39,9 @@ ensure_config_dir() {
   chmod 700 "$CONFIG_DIR"
   if [[ ! -f $ALLOW_FILE ]]; then
     cat > "$ALLOW_FILE" <<'EOF'
-# MacSync: folders on this Mac that the OTHER Mac may push to / pull from over SSH.
+# macsync: folders on this Mac that the OTHER Mac may push to / pull from over SSH.
 # One absolute path per line. Anything inside a listed folder is included.
-# Empty = nothing allowed. Edit with MacSync › Settings › Allowed folders or `scripts/setup-ssh.sh allow|disallow <folder>`.
+# Empty = nothing allowed. Edit with macsync › Settings › Allowed folders or `scripts/setup-ssh.sh allow|disallow <folder>`.
 EOF
     chmod 600 "$ALLOW_FILE"
   fi
@@ -74,11 +74,11 @@ key_loaded() {
 cmd_client() {
   mkdir -p "$HOME/.ssh"; chmod 700 "$HOME/.ssh"
   if [[ -f $KEY ]]; then
-    info "MacSync key already exists: $KEY"
+    info "macsync key already exists: $KEY"
   else
-    bold "Creating MacSync's own SSH key ($KEY)"
+    bold "Creating macsync's own SSH key ($KEY)"
     info "You'll be asked for a passphrase. Recommended: set one. It's saved in your macOS keychain"
-    info "next, so MacSync can use the key without asking you each time."
+    info "next, so macsync can use the key without asking you each time."
     $SSH_KEYGEN -t ed25519 -a 100 -f "$KEY" -C "macsync@$(scutil --get LocalHostName 2>/dev/null || hostname -s)"
   fi
   chmod 600 "$KEY"
@@ -88,16 +88,16 @@ cmd_client() {
     $SSH_ADD --apple-use-keychain "$KEY" \
       || die "couldn't save the passphrase to the keychain. Run: $SSH_ADD --apple-use-keychain $KEY"
     key_loaded || die "the key still isn't loaded. Run: $SSH_ADD --apple-use-keychain $KEY   then: $SSH_ADD -l"
-    info "✓ Passphrase saved in the keychain and key loaded. MacSync can use it without asking."
+    info "✓ Passphrase saved in the keychain and key loaded. macsync can use it without asking."
   else
     info "This key has no passphrase, so there's nothing to save in the keychain."
   fi
   info ""
-  bold "This Mac's MacSync public key (safe to share, it can't be used to log in by itself):"
+  bold "This Mac's macsync public key (safe to share, it can't be used to log in by itself):"
   info ""
   cat "$KEY.pub"
   info ""
-  info "Next: on the OTHER Mac, from its MacSync folder, run:"
+  info "Next: on the OTHER Mac, from its macsync folder, run:"
   info ""
   info "  scripts/setup-ssh.sh server '$(cat "$KEY.pub")'"
   info ""
@@ -118,7 +118,7 @@ cmd_server() {
   [[ $pub != *[\"\\]* ]] || die "the key line contains quotes or backslashes"
   local -a own=(${=$(cat "$KEY.pub" 2>/dev/null)})
   [[ ${own[2]-} != ${parts[2]} ]] \
-    || die "that's THIS Mac's own MacSync key. Run 'client' on the other Mac and paste ITS key here."
+    || die "that's THIS Mac's own macsync key. Run 'client' on the other Mac and paste ITS key here."
 
   bold "Installing the rsync-only guard → $GUARD"
   ensure_config_dir
@@ -144,7 +144,7 @@ cmd_server() {
   info "  $line"
   info ""
   info "That key can now ONLY run rsync on folders you allow. Nothing is allowed yet."
-  info "Allow folders with MacSync › Settings › Allowed folders › Add folder…, or:"
+  info "Allow folders with macsync › Settings › Allowed folders › Add folder…, or:"
   info "  scripts/setup-ssh.sh allow ~/Projects/capture"
   info ""
   cmd_sudo_steps
@@ -232,8 +232,8 @@ cmd_status() {
     local n_mac n_other
     n_mac=$(grep -c 'rsync-only.sh' "$AUTH_KEYS" || true)
     n_other=$(grep -v '^#' "$AUTH_KEYS" | grep -v '^[[:space:]]*$' | grep -vc 'rsync-only.sh' || true)
-    info "  authorized_keys: $n_mac MacSync key(s) locked to rsync, $n_other other key(s)"
-    (( n_other > 0 )) && info "  ⚠︎ The other key(s) are NOT restricted by MacSync. Make sure you recognise them."
+    info "  authorized_keys: $n_mac macsync key(s) locked to rsync, $n_other other key(s)"
+    (( n_other > 0 )) && info "  ⚠︎ The other key(s) are NOT restricted by macsync. Make sure you recognise them."
   else
     info "  authorized_keys: none"
   fi
@@ -254,7 +254,7 @@ cmd_status() {
 cmd_test() {
   local dest=${1-} folder=${2-}
   [[ -n $dest ]] || die "usage: setup-ssh.sh test <user@host> [remote folder]"
-  [[ -f $KEY ]] || die "no MacSync key yet. Run: scripts/setup-ssh.sh client"
+  [[ -f $KEY ]] || die "no macsync key yet. Run: scripts/setup-ssh.sh client"
   local -a opts=(-i "$KEY" -o IdentitiesOnly=yes -o BatchMode=yes -o PasswordAuthentication=no
                  -o KbdInteractiveAuthentication=no -o UseKeychain=yes -o AddKeysToAgent=yes
                  -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5)
@@ -265,10 +265,10 @@ cmd_test() {
   elif [[ $out == *macsync-guard:* ]]; then
     bold "✓ Connected to $dest. Locked down: rsync only."
   else
-    bold "✗ Couldn't connect with MacSync's key:"; info "  $out"
+    bold "✗ Couldn't connect with macsync's key:"; info "  $out"
     if [[ $out == *"Permission denied"* ]]; then
       if key_has_passphrase && ! key_loaded; then
-        info "  Likely cause: this Mac's MacSync key is locked. Run:  $SSH_ADD --apple-use-keychain $KEY"
+        info "  Likely cause: this Mac's macsync key is locked. Run:  $SSH_ADD --apple-use-keychain $KEY"
       else
         info "  Likely cause: $dest doesn't have this Mac's key. On $dest run: scripts/setup-ssh.sh server '$(cat "$KEY.pub")'"
       fi
@@ -283,7 +283,7 @@ cmd_test() {
     out=$($SSH $opts "$dest" "macsync-check $q" 2>&1) && rc=0 || rc=$?
     if (( rc == 0 )); then bold "✓ $folder is allowed on $dest."
     else bold "✗ $folder is NOT allowed on $dest:"; info "  $out"
-         info "  On $dest, run: scripts/setup-ssh.sh allow $folder   (or tick it in MacSync there)"; return 1; fi
+         info "  On $dest, run: scripts/setup-ssh.sh allow $folder   (or tick it in macsync there)"; return 1; fi
   fi
 }
 

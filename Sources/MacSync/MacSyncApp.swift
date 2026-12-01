@@ -22,7 +22,7 @@ struct MacSyncApp: App {
         }
         .menuBarExtraStyle(.menu)
 
-        Window("MacSync", id: WindowID.main) {
+        Window("macsync", id: WindowID.main) {
             MainView()
                 .environment(model)
                 .windowPolicy()
@@ -30,7 +30,7 @@ struct MacSyncApp: App {
         .windowResizability(.contentSize)
         .defaultPosition(.center)
 
-        Window("MacSync Settings", id: WindowID.settings) {
+        Window("macsync Settings", id: WindowID.settings) {
             SettingsView()
                 .environment(model)
                 .frame(minWidth: 620, minHeight: 480)
@@ -61,7 +61,7 @@ struct MenuBarMenu: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Button("Open MacSync") { openWindow.activating(WindowID.main) }
+        Button("Open macsync") { openWindow.activating(WindowID.main) }
             .keyboardShortcut("o")
         if let job = model.job {
             Text("\(job.direction.title) “\(job.pair.displayName)”: \(model.phaseText(job.phase))")
@@ -70,7 +70,7 @@ struct MenuBarMenu: View {
         Button("Settings…") { openWindow.activating(WindowID.settings) }
             .keyboardShortcut(",")
         Divider()
-        Button("Quit MacSync") { NSApp.terminate(nil) }
+        Button("Quit macsync") { NSApp.terminate(nil) }
             .keyboardShortcut("q")
     }
 }
