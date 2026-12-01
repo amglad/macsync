@@ -4,7 +4,6 @@ import MacSyncCore
 /// Dry-run preview → confirm → progress → result.
 struct SyncPreviewView: View {
     @Environment(AppModel.self) private var model
-    @Environment(\.dismissWindow) private var dismissWindow
     @State private var showMetadata = false
     @State private var showLog = false
 
@@ -21,9 +20,9 @@ struct SyncPreviewView: View {
         } else {
             VStack(spacing: 8) {
                 Image(systemName: "arrow.triangle.2.circlepath").font(.largeTitle).foregroundStyle(.secondary)
-                Text("Nothing in progress. Choose Push or Pull from the menu bar.")
+                Text("Nothing in progress.")
                     .foregroundStyle(.secondary)
-                Button("Close") { dismissWindow(id: WindowID.preview) }
+                Button("Close") { model.dismissJob() }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -70,11 +69,19 @@ struct SyncPreviewView: View {
             }
         case .previewReady(let preview):
             previewList(preview, job: job)
-        case .syncing(let done, let expected, _):
+        case .syncing(let done, let expected, let bytesDone, let bytesTotal, _):
             centered {
-                ProgressView(value: Double(min(done, max(expected, 1))), total: Double(max(expected, 1)))
-                    .frame(maxWidth: 360)
-                Text("Syncing… \(done) of \(max(expected, done)) items").foregroundStyle(.secondary)
+                if bytesTotal > 0 {
+                    ProgressView(value: Double(min(bytesDone, bytesTotal)), total: Double(bytesTotal))
+                        .frame(maxWidth: 360)
+                    Text("Syncing… \(ByteText.string(min(bytesDone, bytesTotal))) of \(ByteText.string(bytesTotal))")
+                        .foregroundStyle(.secondary)
+                    Text("\(done) of \(max(expected, done)) items").font(.caption).foregroundStyle(.secondary)
+                } else {
+                    ProgressView(value: Double(min(done, max(expected, 1))), total: Double(max(expected, 1)))
+                        .frame(maxWidth: 360)
+                    Text("Syncing… \(done) of \(max(expected, done)) items").foregroundStyle(.secondary)
+                }
             }
         case .finished(let ok, let message):
             VStack(alignment: .leading, spacing: 8) {
@@ -103,6 +110,12 @@ struct SyncPreviewView: View {
                 if preview.count(.metadata) > 0 {
                     countBadge("Attributes only", preview.count(.metadata), .secondary)
                 }
+            }
+
+            sizeSummary(preview, job: job)
+
+            if job.allowDelete, preview.isLargeDeletion {
+                largeDeletionWarning(preview, job: job)
             }
 
             if deletes > 0 {
@@ -149,6 +162,40 @@ struct SyncPreviewView: View {
         }
     }
 
+    private func sizeSummary(_ preview: RsyncPreview, job: SyncJob) -> some View {
+        var parts = ["\(ByteText.string(preview.bytesToCopy)) to copy"]
+        if job.allowDelete, preview.count(.deleted) > 0 {
+            if let del = preview.bytesToDelete {
+                parts.append("\(ByteText.string(del)) to delete")
+            } else {
+                parts.append("\(preview.deletedFileCount) files to delete")
+            }
+        }
+        return Text(parts.joined(separator: " · "))
+            .font(.callout.weight(.medium))
+    }
+
+    private func largeDeletionWarning(_ preview: RsyncPreview, job: SyncJob) -> some View {
+        let n = preview.count(.deleted)
+        let target = job.direction == .push ? "\(job.remote.host)" : "this Mac"
+        return VStack(alignment: .leading, spacing: 6) {
+            Label("Large deletion: \(n) items will be deleted on \(target)", systemImage: "exclamationmark.triangle.fill")
+                .font(.headline)
+                .foregroundStyle(.red)
+            Text("That's a lot. If the source folder is incomplete or the wrong one (e.g. a drive or library that isn't fully there), "
+                 + "this would wipe files on the target. Check the Deleted list below, or untick deletion to only copy.")
+                .font(.caption)
+            Toggle(isOn: Binding(
+                get: { model.job?.largeDeletionAcknowledged ?? false },
+                set: { model.job?.largeDeletionAcknowledged = $0 }
+            )) {
+                Text("I understand \(n) items will be deleted").bold()
+            }
+        }
+        .padding(10)
+        .background(Color.red.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+    }
+
     @ViewBuilder
     private func section(_ kind: RsyncChange.Kind, _ preview: RsyncPreview, color: Color) -> some View {
         let items = preview.changes(kind)
@@ -158,6 +205,10 @@ struct SyncPreviewView: View {
                     HStack(spacing: 6) {
                         Image(systemName: icon(kind)).foregroundStyle(color)
                         Text(change.path).lineLimit(1).truncationMode(.middle)
+                        Spacer()
+                        if let size = change.size, !change.isDirectory {
+                            Text(ByteText.string(size)).foregroundStyle(.secondary)
+                        }
                     }
                 }
             }
@@ -212,17 +263,16 @@ struct SyncPreviewView: View {
                 Spacer()
                 Button("Cancel", role: .cancel) {
                     model.cancel()
-                    dismissWindow(id: WindowID.preview)
                 }
                 .keyboardShortcut(.cancelAction)
                 Button(job.direction == .push ? "Push Now" : "Pull Now") { model.confirmSync() }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(preview.expectedLineCount(includeDeletes: job.allowDelete) == 0)
+                    .disabled(preview.expectedLineCount(includeDeletes: job.allowDelete) == 0
+                              || (job.allowDelete && preview.isLargeDeletion && !job.largeDeletionAcknowledged))
             case .finished, .idle:
                 Spacer()
                 Button("Close") {
                     model.dismissJob()
-                    dismissWindow(id: WindowID.preview)
                 }
                 .keyboardShortcut(.defaultAction)
             }

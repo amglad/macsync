@@ -29,7 +29,7 @@ scripts/build-app.sh --install   # builds MacSync.app, copies it to /Application
 
 After that, to install or update, just double-click **Install or Update MacSync.command** in the repo folder in Finder. It pulls the latest `main` (skipped if you have local edits or are on another branch), builds, and reinstalls the app. Your pairs, settings and keys are untouched.
 
-The app has no Dock icon. Look for the ⟳ icon in the menu bar. To start it at login, add it in **System Settings › General › Login Items**.
+MacSync opens its window when it starts and lives in the ⟳ menu bar icon afterwards. To start it at login, add it in **System Settings › General › Login Items**.
 
 For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-select` points at Command Line Tools, prefix those commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
 
@@ -122,6 +122,10 @@ scripts/setup-ssh.sh status    # this Mac's key, guard, authorized_keys and allo
 
 The first connection to a Mac records its identity (host key). If that identity ever changes, ssh refuses to connect.
 
+### Keeping the guard up to date
+
+"Install or Update MacSync.command" also refreshes this Mac's installed guard (`~/.macsync/rsync-only.sh`) from the repo. To do it by hand, run `scripts/setup-ssh.sh update-guard`.
+
 ### Revoking access
 
 Any of these, on the Mac you want to protect:
@@ -137,18 +141,28 @@ Install Tailscale on both Macs and use the mini's Tailscale name (e.g. `mac-mini
 
 ## Using it
 
-One-time setup on each Mac: click the menu bar icon › **Settings…**, set **Host** to the other Mac's name (e.g. `iron.local`, shown on that Mac under System Settings › General › Sharing › Local hostname) and **User**, then click **Test connection**.
+MacSync opens as a normal window when you start it. Afterwards it stays in the menu bar: click the ⟳ icon › **Open MacSync**. A Dock icon shows while a window is open, and closing the window doesn't quit the app (use the menu bar icon › **Quit MacSync**).
 
-Each sync is a one-off. Nothing has to be saved first:
+One-time setup on each Mac: menu bar icon › **Settings…**. Set **Host** to the other Mac's name (e.g. `iron.local`, shown on that Mac under System Settings › General › Sharing › Local hostname) and **User**, then click **Test connection**.
 
-1. Click the menu bar icon.
-2. **Folder on this Mac:** click **Choose…** or drop a folder from Finder onto the field. (The panel may close while the folder picker is open; your choice is kept, so just click the icon again.)
-3. **Folder on the other Mac:** type its path (`~` works, e.g. `~/Projects/capture`). The clock menu next to it lists recently used folders and "Same path as this Mac's folder".
-4. Click **Push this Mac → other** or **Pull other → this Mac**, review the preview, and confirm.
+Each sync is a one-off; nothing has to be saved first:
 
-The other Mac only accepts folders it has allowed. On each Mac, list them under **Settings › Allowed folders on this Mac** (**Add folder…** / **Remove**). If you sync a folder the other Mac hasn't allowed, MacSync says so and tells you to add it there. **Test connection** also checks whether the folder typed in the menu is allowed.
+1. **Folder on this Mac:** click **Choose…** or drop a folder from Finder onto the field.
+2. **Folder on the other Mac:** type its path (`~` works, e.g. `~/Projects/capture`). The clock menu next to it lists recently used folders and "Same path as this Mac's folder".
+3. Click **Push this Mac → other** or **Pull other → this Mac**. A preview sheet opens on the window.
+4. Review the preview and confirm. Progress and the result appear in the same sheet.
 
-The last 5 folder combinations you synced appear under **Recent** in the menu; click one to fill in both fields. Forget one with ×, or all with **Clear**. They're kept in `~/Library/Application Support/MacSync/pairs.json`. Host and user are kept in the app's preferences. Each Mac has its own.
+The other Mac only accepts folders it has allowed. On each Mac, manage them under **Settings › Allowed folders on this Mac** (**Add folder…** / **Remove**). If you sync a folder the other Mac hasn't allowed, MacSync says so and tells you to add it there. **Test connection** also checks whether the folder typed in the window is allowed.
+
+The last 5 folder combinations you synced appear under **Recent**; click one to fill in both fields. Forget one with ×, or all with **Clear**. They're kept in `~/Library/Application Support/MacSync/pairs.json`. Host and user are kept in the app's preferences. Each Mac has its own.
+
+### Large folders (e.g. a sound library)
+
+- rsync compares each file's size and modified date, and only copies files that differ. With a 180 GB library and a few GB of changes, only those few GB are sent. Scanning time depends on the number of files, not their size. It runs twice: once for the preview, once for the sync.
+- The preview shows totals, e.g. **"4.3 GB to copy · 1.1 GB to delete"**, and sizes per file. Progress during the sync is shown in GB.
+- **Big-deletion check:** if a sync would delete more than 100 items, or more than 10% of the target (and at least 5 items), the preview shows a red warning. **Push/Pull Now** stays disabled until you tick **"I understand N items will be deleted"**. This catches pushing from an incomplete or wrong folder, which would otherwise wipe the other copy.
+- **External drives:** you can allow a folder on a drive, e.g. `/Volumes/Samples/Library` (a whole drive can't be allowed). If the drive isn't plugged in, MacSync refuses with "the “Samples” drive isn't connected". This happens on this Mac before anything runs, and on the other Mac in the guard. So nothing gets written into a stray `/Volumes/...` folder on the internal disk.
+- For a very large first copy, use Ethernet or a Thunderbolt cable between the Macs, or copy with an external drive first. Keeping modified dates intact (Finder copies do) lets MacSync skip those files afterwards.
 
 ### What gets skipped
 
@@ -157,7 +171,7 @@ Always excluded: `.DS_Store`, `build/`, `Builds/` (JUCE), `DerivedData/`, `.buil
 ### What exactly runs
 
 ```
-/usr/bin/rsync -a --itemize-changes --delete [--dry-run] --exclude=… \
+/usr/bin/rsync -a --out-format="%i %l %n" --delete [--dry-run --stats] --exclude=… \
   -e "/usr/bin/ssh -i ~/.ssh/macsync_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes \
       -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UseKeychain=yes \
       -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5" \

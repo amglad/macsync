@@ -6,48 +6,112 @@ struct MacSyncApp: App {
     @State private var model = AppModel()
 
     init() {
-        // When run straight from `swift run` (no Info.plist), still behave as a menu bar-only app.
+        // Menu bar app: no Dock icon until a window is open (see WindowPolicy).
         NSApplication.shared.setActivationPolicy(.accessory)
         DebugSnapshot.runIfRequested(model: model)
     }
 
     var body: some Scene {
+        // A plain menu under the menu bar icon; the real UI is a normal window.
         MenuBarExtra {
-            MenuContentView()
+            MenuBarMenu()
                 .environment(model)
         } label: {
-            Image(systemName: model.isBusy ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
-        }
-        .menuBarExtraStyle(.window)
-
-        // Preview / progress / result for the current sync. A real window (not a sheet on the
-        // menu bar popover) so it stays open while the user looks at the file list.
-        Window("Sync Preview", id: WindowID.preview) {
-            SyncPreviewView()
+            MenuBarLabel()
                 .environment(model)
-                .frame(minWidth: 560, minHeight: 440)
         }
-        .windowResizability(.contentMinSize)
+        .menuBarExtraStyle(.menu)
+
+        Window("MacSync", id: WindowID.main) {
+            MainView()
+                .environment(model)
+                .windowPolicy()
+        }
+        .windowResizability(.contentSize)
+        .defaultPosition(.center)
 
         Window("MacSync Settings", id: WindowID.settings) {
             SettingsView()
                 .environment(model)
                 .frame(minWidth: 620, minHeight: 480)
+                .windowPolicy()
         }
         .windowResizability(.contentMinSize)
     }
 }
 
 enum WindowID {
-    static let preview = "preview"
+    static let main = "main"
     static let settings = "settings"
 }
 
 extension OpenWindowAction {
-    /// Opens a window and brings this (menu bar-only) app to the front.
+    /// Opens (or brings forward) a window and activates the app.
     @MainActor
     func activating(_ id: String) {
+        WindowPolicy.windowWillShow()
         self(id: id)
         NSApp.activate(ignoringOtherApps: true)
+    }
+}
+
+/// The menu under the menu bar icon.
+struct MenuBarMenu: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button("Open MacSync") { openWindow.activating(WindowID.main) }
+            .keyboardShortcut("o")
+        if let job = model.job {
+            Text("\(job.direction.title) “\(job.pair.displayName)”: \(model.phaseText(job.phase))")
+        }
+        Divider()
+        Button("Settings…") { openWindow.activating(WindowID.settings) }
+            .keyboardShortcut(",")
+        Divider()
+        Button("Quit MacSync") { NSApp.terminate(nil) }
+            .keyboardShortcut("q")
+    }
+}
+
+/// The menu bar icon. Also opens the main window once at launch, so starting the app
+/// (e.g. after installing) shows it.
+struct MenuBarLabel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @State private var didOpenAtLaunch = false
+
+    var body: some View {
+        Image(systemName: model.isBusy ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
+            .task {
+                guard !didOpenAtLaunch, ProcessInfo.processInfo.environment["MACSYNC_SNAPSHOT"] == nil else { return }
+                didOpenAtLaunch = true
+                openWindow.activating(WindowID.main)
+            }
+    }
+}
+
+/// Shows a Dock icon (and a normal app menu) while any MacSync window is open, and goes back
+/// to menu-bar-only when the last one closes.
+@MainActor
+enum WindowPolicy {
+    static func windowWillShow() {
+        if NSApp.activationPolicy() != .regular { NSApp.setActivationPolicy(.regular) }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
+    static func windowDidClose() {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
+            let open = NSApp.windows.contains { $0.isVisible && $0.canBecomeMain && !($0 is NSPanel) }
+            if !open { NSApp.setActivationPolicy(.accessory) }
+        }
+    }
+}
+
+extension View {
+    func windowPolicy() -> some View {
+        onAppear { WindowPolicy.windowWillShow() }
+            .onDisappear { WindowPolicy.windowDidClose() }
     }
 }

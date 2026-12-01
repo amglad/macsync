@@ -35,6 +35,8 @@ fi
 echo
 
 if scripts/build-app.sh --install; then
+    # Keep this Mac's rsync-only guard in step with the app (only if it's been set up).
+    /bin/zsh -f scripts/setup-ssh.sh update-guard || true
     echo
     echo "Done. MacSync is installed and running; look for its icon in the menu bar."
     finish 0

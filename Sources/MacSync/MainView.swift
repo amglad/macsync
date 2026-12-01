@@ -3,20 +3,17 @@ import AppKit
 import UniformTypeIdentifiers
 import MacSyncCore
 
-/// The panel shown from the menu bar icon: pick two folders, then Push or Pull once.
-/// Sized to its content, with no scrolling.
-struct MenuContentView: View {
+/// The main window: pick two folders, then Push or Pull once. The preview, confirmation,
+/// progress and result appear as a sheet on this window.
+struct MainView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
+    @State private var choosingFolder = false
 
     var body: some View {
         @Bindable var model = model
         VStack(alignment: .leading, spacing: 12) {
             header
-
-            if let job = model.job {
-                currentJobBanner(job)
-            }
 
             // This Mac
             VStack(alignment: .leading, spacing: 4) {
@@ -29,7 +26,7 @@ struct MenuContentView: View {
                             setLocal(url)
                             return true
                         }
-                    Button("Choose…", action: chooseLocalFolder)
+                    Button("Choose…") { choosingFolder = true }
                 }
             }
 
@@ -89,17 +86,31 @@ struct MenuContentView: View {
             HStack {
                 Button("Settings…") { openWindow.activating(WindowID.settings) }
                 Spacer()
-                Button("Quit") { NSApp.terminate(nil) }
+                Text("MacSync lives in the menu bar; closing this window doesn't quit it.")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .padding(14)
-        .frame(width: 420)
+        .padding(20)
+        .frame(width: 520)
         .fixedSize(horizontal: false, vertical: true)
+        // Folder picker attached to this window, so nothing else closes.
+        .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
+            if case .success(let url) = result { setLocal(url) }
+        }
+        .sheet(isPresented: Binding(
+            get: { model.job != nil },
+            set: { if !$0 { model.dismissJob() } }
+        )) {
+            SyncPreviewView()
+                .environment(model)
+                .frame(minWidth: 640, idealWidth: 700, minHeight: 560, idealHeight: 640)
+                .interactiveDismissDisabled(model.isBusy)
+        }
     }
 
     private var header: some View {
         HStack {
-            Text("MacSync").font(.headline)
+            Text("MacSync").font(.title2.weight(.semibold))
             Spacer()
             if model.remoteHost.isEmpty {
                 Button("Set other Mac…") { openWindow.activating(WindowID.settings) }
@@ -158,47 +169,8 @@ struct MenuContentView: View {
         }
     }
 
-    @ViewBuilder
-    private func currentJobBanner(_ job: SyncJob) -> some View {
-        Button {
-            openWindow.activating(WindowID.preview)
-        } label: {
-            HStack {
-                switch job.phase {
-                case .previewing, .syncing:
-                    ProgressView().controlSize(.small)
-                case .previewReady:
-                    Image(systemName: "eye")
-                case .finished(let ok, _):
-                    Image(systemName: ok ? "checkmark.circle.fill" : "exclamationmark.triangle.fill")
-                        .foregroundStyle(ok ? .green : .orange)
-                case .idle:
-                    EmptyView()
-                }
-                Text("\(job.direction.title) “\(job.pair.displayName)”: \(phaseText(job.phase))")
-                    .lineLimit(1)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.secondary)
-            }
-            .padding(8)
-            .background(.quaternary, in: RoundedRectangle(cornerRadius: 6))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func phaseText(_ phase: SyncPhase) -> String {
-        switch phase {
-        case .idle: ""
-        case .previewing: "checking…"
-        case .previewReady: "review changes"
-        case .syncing(let done, let expected, _): "syncing \(done)/\(max(expected, done))"
-        case .finished(let ok, _): ok ? "done" : "failed"
-        }
-    }
-
     private func run(_ direction: SyncDirection) {
         model.start(direction)
-        openWindow.activating(WindowID.preview)
     }
 
     private func setLocal(_ url: URL) {
@@ -206,21 +178,6 @@ struct MenuContentView: View {
         if model.remotePath.trimmingCharacters(in: .whitespaces).isEmpty {
             model.remotePath = abbreviate(url.path) // suggest the same place on the other Mac
         }
-    }
-
-    private func chooseLocalFolder() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.canCreateDirectories = true
-        panel.allowsMultipleSelection = false
-        panel.prompt = "Choose"
-        panel.message = "Choose the folder on this Mac to push from or pull into"
-        let current = (model.localPath as NSString).expandingTildeInPath
-        if !current.isEmpty { panel.directoryURL = URL(fileURLWithPath: current) }
-        NSApp.activate(ignoringOtherApps: true)
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        setLocal(url)
     }
 }
 

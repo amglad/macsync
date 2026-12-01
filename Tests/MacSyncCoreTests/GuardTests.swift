@@ -99,7 +99,7 @@ final class GuardTests: XCTestCase {
 
         let preview = try await rsync(pair, .push, dryRun: true)
         XCTAssertTrue(preview.succeeded, preview.stderr)
-        let paths = Set(RsyncParser.parse(preview.stdout).changes.map(\.path))
+        let paths = Set(RsyncParser.parse(preview.stdout, withSizes: true).changes.map(\.path))
         XCTAssertTrue(paths.contains("main.cpp"))
         XCTAssertTrue(paths.contains("escape"), "the remote symlink shows up as a deletion, not followed")
         XCTAssertFalse(FileManager.default.fileExists(atPath: allowedRemote.appendingPathComponent("main.cpp").path))
@@ -198,6 +198,17 @@ final class GuardTests: XCTestCase {
             try await assertRefused("rsync --server \(opt) -r . 'Projects/capture/'")
         }
         try await assertRefused("rsync --server -r . 'Projects/capture/' 'Projects/secret/'")
+    }
+
+    func testMissingDriveIsRefused() async throws {
+        for cmd in ["macsync-check '/Volumes/NoSuchDriveXYZ/Library'",
+                    "rsync --server -r . '/Volumes/NoSuchDriveXYZ/Library/'",
+                    "rsync --server --sender -r . '/Volumes/NoSuchDriveXYZ/Library/'"] {
+            let r = try await guardRun(cmd)
+            XCTAssertNotEqual(r.exitCode, 0)
+            XCTAssertTrue(r.stderr.contains("NoSuchDriveXYZ” drive isn't connected"), r.stderr)
+        }
+        XCTAssertFalse(FileManager.default.fileExists(atPath: "/Volumes/NoSuchDriveXYZ"))
     }
 
     func testSambaStyleCombinedFlagsAreAccepted() async throws {

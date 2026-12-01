@@ -7,7 +7,7 @@ enum SyncPhase {
     case idle
     case previewing
     case previewReady(RsyncPreview)
-    case syncing(done: Int, expected: Int, preview: RsyncPreview)
+    case syncing(done: Int, expected: Int, bytesDone: Int64, bytesTotal: Int64, preview: RsyncPreview)
     case finished(success: Bool, message: String)
 }
 
@@ -19,6 +19,8 @@ struct SyncJob: Identifiable {
     let remote: RemoteSettings
     var phase: SyncPhase = .previewing
     var allowDelete = true
+    /// Required before confirming a large deletion (see RsyncPreview.isLargeDeletion).
+    var largeDeletionAcknowledged = false
     var log = ""
 }
 
@@ -208,6 +210,12 @@ final class AppModel {
         let local = (localPath.trimmingCharacters(in: .whitespaces) as NSString).expandingTildeInPath
         let remote = remotePath.trimmingCharacters(in: .whitespaces)
         let pair = SyncPair(name: (local as NSString).lastPathComponent, localPath: local, remotePath: remote)
+        if let drive = VolumeCheck.missingVolume(for: local) {
+            var job = SyncJob(pair: pair, direction: direction, remote: self.remote)
+            job.phase = .finished(success: false, message: VolumeCheck.message(for: drive))
+            self.job = job
+            return
+        }
         if direction == .push, !local.isEmpty, !FileManager.default.fileExists(atPath: local) {
             var job = SyncJob(pair: pair, direction: direction, remote: self.remote)
             job.phase = .finished(success: false, message: "\(local) doesn't exist on this Mac, so there's nothing to push.")
@@ -246,7 +254,10 @@ final class AppModel {
                 if result.wasCancelled {
                     self.job?.phase = .finished(success: false, message: "Cancelled.")
                 } else if result.succeeded {
-                    self.job?.phase = .previewReady(RsyncParser.parse(result.stdout))
+                    let parsed = RsyncParser.parse(result.stdout, withSizes: true)
+                    let sized = await DeletionSizes.fill(parsed, pair: pair, remote: job.remote, direction: direction)
+                    guard self.job?.id == jobID, case .previewing = self.job?.phase else { return }
+                    self.job?.phase = .previewReady(sized)
                 } else {
                     self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
                 }
@@ -260,10 +271,11 @@ final class AppModel {
     /// Step 2: the real sync, after the user confirmed the preview.
     func confirmSync() {
         guard let job, case .previewReady(let preview) = job.phase else { return }
+        guard !(job.allowDelete && preview.isLargeDeletion && !job.largeDeletionAcknowledged) else { return }
         let jobID = job.id
         let expected = preview.expectedLineCount(includeDeletes: job.allowDelete)
         remember(job.pair)
-        self.job?.phase = .syncing(done: 0, expected: expected, preview: preview)
+        self.job?.phase = .syncing(done: 0, expected: expected, bytesDone: 0, bytesTotal: preview.bytesToCopy, preview: preview)
 
         let args = RsyncCommand.arguments(pair: job.pair, remote: job.remote, direction: job.direction, dryRun: false, delete: job.allowDelete)
         appendLog("\n$ " + RsyncCommand.displayString(executable: RsyncCommand.rsyncPath, arguments: args) + "\n", jobID: jobID)
@@ -273,16 +285,18 @@ final class AppModel {
         Task {
             do {
                 let result = try await runner.run(executable: RsyncCommand.rsyncPath, arguments: args) { line in
-                    guard RsyncParser.parseLine(line) != nil else { return }
-                    Task { @MainActor in self.bumpProgress(jobID: jobID) }
+                    guard let change = RsyncParser.parseLine(line, withSizes: true) else { return }
+                    let bytes = (change.kind == .created || change.kind == .updated) && !change.isDirectory ? (change.size ?? 0) : 0
+                    Task { @MainActor in self.bumpProgress(jobID: jobID, bytes: bytes) }
                 }
                 guard self.job?.id == jobID else { return }
                 appendLog(result.stdout + result.stderr, jobID: jobID)
                 if result.wasCancelled {
                     self.job?.phase = .finished(success: false, message: "Cancelled. Some files may already have been copied.")
                 } else if result.succeeded {
-                    let done = RsyncParser.parse(result.stdout)
-                    let msg = "Done: \(done.count(.created)) new, \(done.count(.updated)) changed, \(done.count(.deleted)) deleted."
+                    let done = RsyncParser.parse(result.stdout, withSizes: true)
+                    let msg = "Done: \(done.count(.created)) new, \(done.count(.updated)) changed, \(done.count(.deleted)) deleted "
+                        + "(\(ByteText.string(done.bytesToCopy)) copied)."
                     self.job?.phase = .finished(success: true, message: msg)
                 } else {
                     self.job?.phase = .finished(success: false, message: Self.describeFailure(result, host: self.job?.remote.host ?? "", remotePath: self.job?.pair.remotePath ?? ""))
@@ -304,9 +318,24 @@ final class AppModel {
         job = nil
     }
 
-    private func bumpProgress(jobID: UUID) {
-        guard let job, job.id == jobID, case .syncing(let done, let expected, let preview) = job.phase else { return }
-        self.job?.phase = .syncing(done: done + 1, expected: expected, preview: preview)
+    func phaseText(_ phase: SyncPhase) -> String {
+        switch phase {
+        case .idle: ""
+        case .previewing: "checking…"
+        case .previewReady: "review changes"
+        case .syncing(let done, let expected, let bytesDone, let bytesTotal, _):
+            bytesTotal > 0
+                ? "syncing \(ByteText.string(min(bytesDone, bytesTotal))) of \(ByteText.string(bytesTotal))"
+                : "syncing \(done)/\(max(expected, done))"
+        case .finished(let ok, _): ok ? "done" : "failed"
+        }
+    }
+
+    private func bumpProgress(jobID: UUID, bytes: Int64) {
+        guard let job, job.id == jobID,
+              case .syncing(let done, let expected, let bytesDone, let bytesTotal, let preview) = job.phase else { return }
+        self.job?.phase = .syncing(done: done + 1, expected: expected, bytesDone: bytesDone + bytes,
+                                   bytesTotal: bytesTotal, preview: preview)
     }
 
     private func appendLog(_ text: String, jobID: UUID) {
@@ -341,7 +370,9 @@ final class AppModel {
             msg += "\n" + tail
         }
         let lower = err.lowercased()
-        if lower.contains("macsync-guard: refused") {
+        if lower.contains("macsync-guard: refused"), lower.contains("isn't connected") {
+            msg += "\n\nThat drive isn't plugged in to \(host.isEmpty ? "the other Mac" : host). Connect it there and try again."
+        } else if lower.contains("macsync-guard: refused") {
             msg += "\n\n\(host.isEmpty ? "The other Mac" : host) hasn't allowed \(remotePath). On that Mac, open MacSync › Settings › "
                 + "Allowed folders and add it (or run `scripts/setup-ssh.sh allow <folder>` there)."
         } else if lower.contains("permission denied") {

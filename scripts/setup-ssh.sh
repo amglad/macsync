@@ -8,6 +8,7 @@
 #   scripts/setup-ssh.sh list                    Show allowed folders
 #   scripts/setup-ssh.sh status                  Show key, guard, authorized_keys and allow-list state
 #   scripts/setup-ssh.sh test <user@host> [folder]   Check the other Mac is locked down (and folder allowed)
+#   scripts/setup-ssh.sh update-guard            Refresh the installed rsync-only guard from this repo
 #   scripts/setup-ssh.sh sudo-steps              Print the System Settings / sudo steps (never run here)
 #
 # Always uses Apple's own tools by full path (/usr/bin/ssh, ssh-add, ssh-keygen): Homebrew's
@@ -157,6 +158,20 @@ expand_tilde() {
   esac
 }
 
+cmd_update_guard() {
+  if [[ ! -f $GUARD ]]; then
+    info "No guard installed on this Mac yet (nothing to update)."
+    return 0
+  fi
+  if cmp -s "$GUARD" "$SCRIPT_DIR/rsync-only.sh"; then
+    info "Guard is up to date."
+  else
+    cp "$SCRIPT_DIR/rsync-only.sh" "$GUARD"
+    chmod 700 "$GUARD"
+    info "Updated the rsync-only guard: $GUARD"
+  fi
+}
+
 cmd_allow() {
   local f=${1-}
   [[ -n $f ]] || die "usage: setup-ssh.sh allow <folder>"
@@ -209,7 +224,7 @@ cmd_status() {
   bold "This Mac as a SERVER (the other Mac syncing to/from here)"
   if [[ -x $GUARD ]]; then
     if cmp -s "$GUARD" "$SCRIPT_DIR/rsync-only.sh"; then info "  guard: $GUARD ✓ (up to date)"
-    else info "  guard: $GUARD (differs from repo copy; re-run 'server' to update)"; fi
+    else info "  guard: $GUARD (older than the repo copy; run: scripts/setup-ssh.sh update-guard)"; fi
   else
     info "  guard: not installed"
   fi
@@ -309,6 +324,7 @@ case ${1-help} in
   list)       cmd_list ;;
   status)     cmd_status ;;
   test)       shift; cmd_test "${1-}" "${2-}" ;;
+  update-guard) cmd_update_guard ;;
   sudo-steps) cmd_sudo_steps ;;
-  *)          sed -n '2,13p' "$0" | sed 's/^# \{0,1\}//' ;;
+  *)          sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//' ;;
 esac
