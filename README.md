@@ -167,7 +167,7 @@ If you push to or pull from a folder the other Mac hasn't allowed, nothing is sy
 
 Only the person at the receiving Mac can approve a request. A request is just a note in `~/.macsync/requests.tsv` written by the guard, and it grants nothing by itself. Requests are only recorded for folders that could be allowed: never for `~`, `/`, `~/.ssh`, `~/Library`, whole drives, `..` tricks, or other refused commands. Only the 20 most recent requests are kept.
 
-macsync has to be running on the receiving Mac to show the prompt. It turns on **Open macsync at login** the first time the installed app runs; you can change that in Settings.
+macsync has to be running on the receiving Mac to show the prompt. To keep it running, turn on **Open macsync at login** in Settings (off by default).
 
 **Parent folders cover everything inside them.** Allowing `~/Projects` lets the other Mac sync `~/Projects/anything/at/any/depth`, and each entry in the list says "Includes all subfolders".
 
