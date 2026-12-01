@@ -1,2 +1,163 @@
-# macsync
-Keep folders in sync across two Mac devices.
+# MacSync
+
+A small personal menu bar app to keep project folders in sync between two Macs, such as a Mac mini at home and a MacBook Pro you take with you.
+
+You choose the direction every time, from either Mac:
+
+- **Push (this Mac → other):** make the other Mac's folder match this one.
+- **Pull (other → this Mac):** make this Mac's folder match the other one.
+
+Every sync starts with a **dry run**. The preview lists what will be created, changed and **deleted**, with counts, and nothing is touched until you click **Push Now** / **Pull Now**. Under the hood it runs Apple's built-in `/usr/bin/rsync` over Apple's built-in `/usr/bin/ssh`. MacSync installs nothing else.
+
+It's meant for carrying **uncommitted work** between machines. `.git/`, `.env` and other untracked files are synced on purpose. Build output is skipped.
+
+> ⚠️ **The target side is overwritten.** A push makes the other Mac's folder an exact mirror of this one (and a pull does the reverse). Files that exist only on the target are **deleted**, and target files that differ are replaced, even if they're newer. Always read the preview, and untick "Delete … items" if you're not sure. This is a mirror, not a two-way merge: if you changed the same folder on both Macs since the last sync, pick one side, or commit/stash first. Keep Time Machine on as a safety net.
+
+## Requirements
+
+- macOS 14 or newer on both Macs. Tested with the `openrsync` that ships with current macOS.
+- Xcode installed, needed to build. The build script uses `/Applications/Xcode.app` automatically.
+- The same username on both Macs is simplest; the user is configurable.
+
+## Build & install (on each Mac)
+
+```bash
+git clone https://github.com/amglad/macsync.git ~/Projects/macsync
+cd ~/Projects/macsync
+scripts/build-app.sh --install   # builds MacSync.app, copies it to /Applications and opens it
+```
+
+The app has no Dock icon. Look for the ⟳ icon in the menu bar. To start it at login, add it in **System Settings › General › Login Items**.
+
+For development: `swift build`, `swift test`, `swift run MacSync`. If `xcode-select` points at Command Line Tools, prefix those commands with `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`.
+
+## Security: how MacSync uses SSH
+
+### In plain language
+
+- Each Mac gets **its own MacSync key** (`~/.ssh/macsync_ed25519`), separate from any other SSH key. MacSync uses only that key, never passwords and never other keys.
+- Each Mac lets the **other Mac's** MacSync key in, but **locked down**:
+  - The key's line in `~/.ssh/authorized_keys` starts with `restrict,command="…rsync-only.sh"`. `restrict` turns off terminals and port, agent and X11 forwarding. `command=` means that whatever the other Mac asks to run, macOS runs MacSync's guard script instead.
+  - The guard (`~/.macsync/rsync-only.sh`, source in [`scripts/rsync-only.sh`](scripts/rsync-only.sh)) only lets **rsync** run, only with a short list of safe options, and only on folders you've **explicitly allowed** on that Mac.
+- The allow list (`~/.macsync/allowed-folders`) **starts empty**, so nothing is allowed. You add specific project folders, for example `~/capture` on the MacBook and `~/Projects/capture` on the mini. Broad entries are refused: `/`, your home folder, `/Users`, `/Volumes`, a whole drive, `~/.ssh`, `~/Library`.
+
+**What the key CAN do:** read and write files inside the allowed folders, with rsync, which is exactly what Push and Pull need.
+
+**What the key CAN'T do:**
+- open a shell or a terminal, or run any other program (`ls`, `id`, `bash`, scripts…)
+- reach any folder that isn't on the allow list. `..` tricks and symlinks that lead outside an allowed folder are refused after resolving the real path.
+- use rsync options that follow links outside a folder or run other programs (`-L`, `--rsync-path`, `-e`, `--files-from`…)
+- inject commands with `;`, `|`, `&&`, `$( )`, backticks or newlines. The request is never given to a shell.
+- forward ports or reach anything else on the network
+
+Every allowed or refused request is logged in `~/.macsync/guard.log`.
+
+**Honest limits:** nothing is 100% secure. Within allowed folders, the key can overwrite or delete files, which is what syncing means; Time Machine covers mistakes. Anything already running as you on a Mac, such as malware or an AI agent with shell access, could use that Mac's MacSync key, but it would get only the access above, not a shell on the other Mac. The guard relies on rsync itself behaving correctly inside the allowed folders.
+
+### Setup, step by step
+
+Both Macs push and pull, so each Mac does the **client** part (its own key) and the **server** part (accepting the other Mac's key). Below, "MacBook" and "mini" can be swapped. Do the same in both directions.
+
+**1. On both Macs: build and install MacSync** (see above).
+
+**2. On both Macs: create MacSync's key**
+
+```bash
+cd ~/Projects/macsync
+scripts/setup-ssh.sh client
+```
+
+It asks for a passphrase. Setting one is recommended: it's saved in your macOS keychain, so MacSync can use the key without asking. The command prints a line starting with `ssh-ed25519 …`. That's the **public** key: it isn't secret and can't be used by itself. Copy it to the other Mac with AirDrop, Notes or Messages.
+
+**3. On the mini: accept the MacBook's key** (and on the MacBook, accept the mini's key)
+
+```bash
+scripts/setup-ssh.sh server 'ssh-ed25519 AAAA… macsync@MacBook'
+```
+
+This installs the guard in `~/.macsync/`, backs up `~/.ssh/authorized_keys`, and adds the key with the `restrict,command=…` lock. Running it again is safe. It never touches system files.
+
+**4. On each Mac: allow specific folders**
+
+In MacSync › Settings, each folder pair has **"Allow the other Mac to sync this folder"**. The **"Folders on this Mac the other Mac may sync"** list shows what's allowed, with Remove buttons. Or from Terminal:
+
+```bash
+scripts/setup-ssh.sh allow ~/Projects/capture    # on the mini
+scripts/setup-ssh.sh allow ~/capture             # on the MacBook
+scripts/setup-ssh.sh list
+scripts/setup-ssh.sh disallow ~/Projects/capture
+```
+
+**5. On each Mac: the steps that need you (MacSync never does these itself)**
+
+`scripts/setup-ssh.sh sudo-steps` prints these again.
+
+- **Remote Login, for your user only:** System Settings › General › Sharing › **Remote Login** → on. Click ⓘ → *Allow access for: Only these users* → only your user. Leave "Allow full disk access for remote users" off.
+- **Turn off password logins over SSH** (keys only):
+  ```bash
+  printf 'PasswordAuthentication no\nKbdInteractiveAuthentication no\n' | sudo tee /etc/ssh/sshd_config.d/100-macsync.conf
+  ```
+  Then turn Remote Login off and on again. This affects **all** SSH logins to that Mac: only keys in `~/.ssh/authorized_keys` will work. It doesn't affect screen sharing, file sharing, or logging in at the Mac.
+  To undo: `sudo rm /etc/ssh/sshd_config.d/100-macsync.conf`, then toggle Remote Login again.
+
+**6. Check it**
+
+In MacSync › Settings › **Test connection**, you should see **"Connected. Locked down: rsync only ✓"**, plus a line for each pair saying whether the other Mac allows that folder. If you see **"Warning: this key has FULL shell access"**, the key was added without the guard; re-run step 3 on the other Mac.
+
+From Terminal:
+
+```bash
+scripts/setup-ssh.sh test mitchglad@Mitchs-Mac-mini.local ~/Projects/capture
+scripts/setup-ssh.sh status    # this Mac's key, guard, authorized_keys and allow list
+```
+
+The first connection to a Mac records its identity (host key). If that identity ever changes, ssh refuses to connect.
+
+### Revoking access
+
+Any of these, on the Mac you want to protect:
+
+- **Turn off Remote Login** (System Settings › General › Sharing). This blocks everything immediately.
+- **Remove the other Mac's key:** delete the line containing `rsync-only.sh` from `~/.ssh/authorized_keys`. Backups are next to it as `authorized_keys.macsync-backup-*`.
+- **Remove a folder:** untick it in MacSync, or run `scripts/setup-ssh.sh disallow <folder>`.
+- **Lost MacBook:** on the mini, remove the MacBook's key line, or turn off Remote Login.
+
+### Using it away from home (Tailscale)
+
+Install Tailscale on both Macs and use the mini's Tailscale name (e.g. `mac-mini` or `mac-mini.tailXXXX.ts.net`) as the host in MacSync. It works at home too. Everything above still applies, and Tailscale adds its own encryption and limits who can reach the Mac at all. Optionally, use Tailscale's access controls to allow only your MacBook to reach the mini on port 22. Make sure the mini doesn't sleep (System Settings › Energy).
+
+## Using it
+
+1. Click the menu bar icon, then **Settings…**
+2. Under **Other Mac**, set the host (on the MacBook, the mini's name; on the mini, the MacBook's) and user, then click **Test connection**.
+3. **Add folder pair…**: choose a folder on this Mac, and type its path on the other Mac (`~` works, e.g. `~/Projects/capture`). Optionally add extra exclude patterns.
+4. On the **other** Mac, tick "Allow the other Mac to sync this folder" for its side of the pair.
+5. In the menu bar popover, click **Push** or **Pull**, review the preview, and confirm.
+
+Pairs are stored in `~/Library/Application Support/MacSync/pairs.json`; host and user in the app's preferences. Each Mac has its own.
+
+### What gets skipped
+
+Always excluded: `.DS_Store`, `build/`, `Builds/` (JUCE), `DerivedData/`, `.build/`, `*.xcuserstate`, `cmake-build-*/`. Excluded paths are neither copied nor deleted on the target.
+
+### What exactly runs
+
+```
+/usr/bin/rsync -a --itemize-changes --delete [--dry-run] --exclude=… \
+  -e "/usr/bin/ssh -i ~/.ssh/macsync_ed25519 -o IdentitiesOnly=yes -o BatchMode=yes \
+      -o PasswordAuthentication=no -o KbdInteractiveAuthentication=no -o UseKeychain=yes \
+      -o StrictHostKeyChecking=accept-new -o ConnectTimeout=5" \
+  "/local/folder/" "user@host:'remote/folder/'"
+```
+
+The trailing slashes mean the folder's *contents* are mirrored into the target folder, and the target folder is created if it's missing. The full command and rsync's output are shown under "rsync output" in the preview window.
+
+## Tests
+
+`swift test` runs 20 tests:
+- Command building and output parsing.
+- End-to-end runs of the real `/usr/bin/rsync` with the app's exact arguments, through the real guard script. A fake `ssh` sets `SSH_ORIGINAL_COMMAND` the way sshd's `command=` does.
+- Allowed push and pull, a subfolder of an allowed folder, and folders outside the allow list.
+- `..` and symlink escapes, `~/.ssh`, and arbitrary commands (`ls`, `id`, `bash`, `sh -c`).
+- Shell-metacharacter injection, using a canary file that must never be created.
+- Dangerous rsync options, the allow-list rules, and Test connection's "locked down / full shell" detection.
