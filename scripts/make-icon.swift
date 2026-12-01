@@ -33,62 +33,101 @@ func drawIcon(size: CGFloat) -> NSBitmapImageRep {
     ctx.restoreGState()
 
     let center = CGPoint(x: 512, y: 512)
-    let white = NSColor.white.cgColor
-    // Soft shadow so white shapes stand out on the light cyan.
-    ctx.saveGState()
-    ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 16,
-                  color: NSColor(srgbRed: 0, green: 0.25, blue: 0.45, alpha: 0.30).cgColor)
+    let space = CGColorSpaceCreateDeviceRGB()
+    func white(_ a: CGFloat) -> CGColor { NSColor(white: 1, alpha: a).cgColor }
+    let tint = NSColor(srgbRed: 0.0, green: 0.55, blue: 0.85, alpha: 1)
 
-    // Two circular sync arrows.
-    let r: CGFloat = 330
-    ctx.setStrokeColor(white)
-    ctx.setLineWidth(44)
-    ctx.setLineCap(.round)
-    for start in [CGFloat(25), CGFloat(205)] {
-        let a0 = start * .pi / 180, a1 = (start + 115) * .pi / 180
-        ctx.addArc(center: center, radius: r, startAngle: a0, endAngle: a1, clockwise: false)
+    // "Liquid glass" fill for a shape: soft drop shadow, translucent white body with a
+    // vertical gradient, a faint cyan refraction tint at the bottom, a specular highlight
+    // across the top, and a thin bright rim.
+    func glass(_ path: CGPath, opacity: CGFloat = 1) {
+        let box = path.boundingBoxOfPath
+        // drop shadow
+        ctx.saveGState()
+        ctx.setShadow(offset: CGSize(width: 0, height: -8), blur: 22,
+                      color: NSColor(srgbRed: 0, green: 0.22, blue: 0.42, alpha: 0.32 * opacity).cgColor)
+        ctx.addPath(path)
+        ctx.setFillColor(white(0.35 * opacity))
+        ctx.fillPath()
+        ctx.restoreGState()
+
+        ctx.saveGState()
+        ctx.addPath(path)
+        ctx.clip()
+        // body: brighter at the top, more see-through at the bottom
+        let body = CGGradient(colorsSpace: space, colors: [white(0.92 * opacity), white(0.62 * opacity)] as CFArray,
+                              locations: [0, 1])!
+        ctx.drawLinearGradient(body, start: CGPoint(x: box.midX, y: box.maxY), end: CGPoint(x: box.midX, y: box.minY), options: [])
+        // refraction tint picking up the background near the bottom edge
+        let refr = CGGradient(colorsSpace: space,
+                              colors: [tint.withAlphaComponent(0).cgColor, tint.withAlphaComponent(0.22 * opacity).cgColor] as CFArray,
+                              locations: [0, 1])!
+        ctx.drawLinearGradient(refr, start: CGPoint(x: box.midX, y: box.midY), end: CGPoint(x: box.midX, y: box.minY), options: [])
+        // specular highlight: a bright band across the top
+        let spec = CGGradient(colorsSpace: space, colors: [white(0.75 * opacity), white(0)] as CFArray, locations: [0, 1])!
+        ctx.drawLinearGradient(spec, start: CGPoint(x: box.midX, y: box.maxY), end: CGPoint(x: box.midX, y: box.maxY - min(60, box.height * 0.45)), options: [])
+        // inner rim: stroke clipped to the inside, so it reads as a lit edge
+        ctx.addPath(path)
+        ctx.setStrokeColor(white(0.95 * opacity))
+        ctx.setLineWidth(5)
         ctx.strokePath()
-        // Arrowhead: its base sits on the end of the arc, its tip continues along the circle.
+        ctx.restoreGState()
+
+        // faint outer edge so the shape separates from the light background
+        ctx.addPath(path)
+        ctx.setStrokeColor(NSColor(srgbRed: 0, green: 0.3, blue: 0.5, alpha: 0.10 * opacity).cgColor)
+        ctx.setLineWidth(1.5)
+        ctx.strokePath()
+    }
+
+    // Each arrow is ONE shape: the stroked arc unioned with its head, so there's no seam.
+    let r: CGFloat = 330
+    func arrow(startDegrees: CGFloat) -> CGPath {
+        let a0 = startDegrees * .pi / 180, a1 = (startDegrees + 115) * .pi / 180
+        let arc = CGMutablePath()
+        arc.addArc(center: center, radius: r, startAngle: a0, endAngle: a1 + 0.02, clockwise: false)
+        let shaft = arc.copy(strokingWithWidth: 44, lineCap: .round, lineJoin: .round, miterLimit: 10)
         let base = CGPoint(x: center.x + r * cos(a1), y: center.y + r * sin(a1))
         let tipAngle = a1 + 0.28
         let tip = CGPoint(x: center.x + r * cos(tipAngle), y: center.y + r * sin(tipAngle))
-        let normal = CGPoint(x: cos(a1), y: sin(a1))
+        let n = CGPoint(x: cos(a1), y: sin(a1))
         let half: CGFloat = 64
-        ctx.move(to: tip)
-        ctx.addLine(to: CGPoint(x: base.x + normal.x * half, y: base.y + normal.y * half))
-        ctx.addLine(to: CGPoint(x: base.x - normal.x * half, y: base.y - normal.y * half))
-        ctx.closePath()
-        ctx.setFillColor(white)
-        ctx.fillPath()
+        let head = CGMutablePath()
+        head.move(to: tip)
+        head.addLine(to: CGPoint(x: base.x + n.x * half, y: base.y + n.y * half))
+        head.addLine(to: CGPoint(x: base.x - n.x * half, y: base.y - n.y * half))
+        head.closeSubpath()
+        // Round the head's corners slightly, then merge with the shaft.
+        let roundedHead = head.copy(strokingWithWidth: 10, lineCap: .round, lineJoin: .round, miterLimit: 10).union(head)
+        return shaft.union(roundedHead)
     }
+    glass(arrow(startDegrees: 25))
+    glass(arrow(startDegrees: 205))
 
-    // Two little Mac windows, offset, inside the arrows.
-    func window(_ rect: CGRect, alpha: CGFloat) {
-        let p = CGPath(roundedRect: rect, cornerWidth: 26, cornerHeight: 26, transform: nil)
-        ctx.addPath(p)
-        ctx.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
-        ctx.fillPath()
-        ctx.saveGState()
-        ctx.setShadow(offset: .zero, blur: 0, color: nil)   // no shadow on the details
+    // Two frosted Mac windows, offset, inside the arrows.
+    func window(_ rect: CGRect, opacity: CGFloat) {
+        let p = CGPath(roundedRect: rect, cornerWidth: 28, cornerHeight: 28, transform: nil)
+        glass(p, opacity: opacity)
         // title bar dots
         let dotY = rect.maxY - 30
         for (i, c) in [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1),
                        NSColor(srgbRed: 1, green: 0.74, blue: 0.18, alpha: 1),
                        NSColor(srgbRed: 0.16, green: 0.79, blue: 0.25, alpha: 1)].enumerated() {
-            ctx.setFillColor(c.cgColor)
+            ctx.setFillColor(c.withAlphaComponent(0.55 + 0.45 * opacity).cgColor)
             ctx.fillEllipse(in: CGRect(x: rect.minX + 26 + CGFloat(i) * 30, y: dotY - 9, width: 18, height: 18))
         }
         // content lines
-        ctx.setFillColor(NSColor(srgbRed: 0.0, green: 0.45, blue: 0.75, alpha: 0.40).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 0.0, green: 0.42, blue: 0.72, alpha: 0.30 + 0.15 * opacity).cgColor)
         for i in 0..<3 {
             let w: CGFloat = [rect.width - 60, rect.width - 100, rect.width - 80][i]
-            ctx.fill(CGRect(x: rect.minX + 28, y: rect.maxY - 80 - CGFloat(i) * 32, width: w, height: 14))
+            let line = CGPath(roundedRect: CGRect(x: rect.minX + 28, y: rect.maxY - 80 - CGFloat(i) * 32, width: w, height: 14),
+                              cornerWidth: 7, cornerHeight: 7, transform: nil)
+            ctx.addPath(line)
+            ctx.fillPath()
         }
-        ctx.restoreGState()
     }
-    window(CGRect(x: 337, y: 462, width: 220, height: 170), alpha: 0.78)
-    window(CGRect(x: 467, y: 392, width: 220, height: 170), alpha: 1.0)
-    ctx.restoreGState()
+    window(CGRect(x: 337, y: 462, width: 220, height: 170), opacity: 0.75)
+    window(CGRect(x: 467, y: 392, width: 220, height: 170), opacity: 1.0)
 
     NSGraphicsContext.restoreGraphicsState()
     return rep
