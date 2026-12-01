@@ -85,6 +85,8 @@ struct MenuBarLabel: View {
     var body: some View {
         Image(systemName: model.isBusy ? "arrow.triangle.2.circlepath.circle.fill" : "arrow.triangle.2.circlepath")
             .task {
+                model.startWatchingRequests()
+                LoginItem.enableOnFirstLaunch()
                 guard !didOpenAtLaunch, ProcessInfo.processInfo.environment["MACSYNC_SNAPSHOT"] == nil else { return }
                 didOpenAtLaunch = true
                 openWindow.activating(WindowID.main)
@@ -113,5 +115,26 @@ extension View {
     func windowPolicy() -> some View {
         onAppear { WindowPolicy.windowWillShow() }
             .onDisappear { WindowPolicy.windowDidClose() }
+    }
+}
+
+import ServiceManagement
+
+/// "Open at login", so macsync is running to answer the other Mac's permission requests.
+@MainActor
+enum LoginItem {
+    static var isEnabled: Bool { SMAppService.mainApp.status == .enabled }
+
+    static func set(_ on: Bool) throws {
+        if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+    }
+
+    /// Turned on once, the first time the installed app runs; after that it's the user's choice.
+    static func enableOnFirstLaunch() {
+        let key = "loginItemDecided"
+        guard !UserDefaults.standard.bool(forKey: key),
+              Bundle.main.bundlePath.hasPrefix("/Applications/") else { return }
+        UserDefaults.standard.set(true, forKey: key)
+        try? set(true)
     }
 }

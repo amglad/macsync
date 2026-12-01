@@ -19,7 +19,9 @@ enum DebugSnapshot {
                 view = AnyView(ConnectionReportView().environment(model).padding(14)
                     .frame(width: 380, alignment: .leading).fixedSize(horizontal: false, vertical: true))
             } else if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
-                model.job = sampleJob(model: model)
+                var job = sampleJob(model: model)
+                if env["MACSYNC_SNAPSHOT_WAITING"] != nil { job.phase = .waitingForApproval(path: job.pair.remotePath, since: Date()) }
+                model.job = job
                 view = AnyView(SyncPreviewView().environment(model).frame(width: 640, height: 520))
             } else {
                 if let ok = env["MACSYNC_SNAPSHOT_CONNECTED"] { model.lastConnectionOK = (ok == "1") }

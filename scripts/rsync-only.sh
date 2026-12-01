@@ -29,6 +29,16 @@ umask 077
 readonly CONFIG_DIR="$HOME/.macsync"
 readonly ALLOW_FILE="$CONFIG_DIR/allowed-folders"
 readonly LOG_FILE="$CONFIG_DIR/guard.log"
+readonly REQUESTS_FILE="$CONFIG_DIR/requests.tsv"
+readonly MAX_REQUESTS=20
+
+# Which Mac's key this is, from `--from <label>` in the authorized_keys forced command
+# (e.g. macsync@iron). Only used to label permission requests; it grants nothing.
+FROM=""
+if [[ ${1-} == --from && -n ${2-} ]]; then
+  FROM=${2//[^A-Za-z0-9@._-]/}
+  FROM=${FROM[1,64]}
+fi
 readonly RSYNC=/usr/bin/rsync
 readonly REAL_HOME=${HOME:A}
 
@@ -116,12 +126,42 @@ check_volume() {
   fi
 }
 
+# Ask this Mac's macsync app for permission: record the refused folder so the app can show
+# "Allow this folder?". Only called for folders that are refused SOLELY because they aren't on
+# the allow list (never for escapes, sensitive or too-broad paths, or missing drives).
+# One line per folder: <epoch>\t<from>\t<mode>\t<absolute path>. Newest wins, at most
+# MAX_REQUESTS lines, written to a temp file and renamed so the app never sees half a file.
+# Recording a request grants nothing; only a person clicking Allow on this Mac does.
+record_request() {
+  local path=$1 mode=$2
+  (( ${#path} <= 1024 )) || return 0
+  [[ $path == *[[:cntrl:]]* ]] && return 0
+  [[ -d $CONFIG_DIR ]] || return 0
+  local -a lines kept
+  [[ -f $REQUESTS_FILE ]] && lines=("${(@f)$(<$REQUESTS_FILE)}")
+  local l
+  for l in $lines; do
+    [[ -z $l ]] && continue
+    [[ ${l##*$'\t'} == $path ]] && continue        # dedupe: drop older request for same folder
+    kept+=("$l")
+  done
+  kept+=("$(/bin/date +%s)"$'\t'"${FROM:-unknown}"$'\t'"$mode"$'\t'"$path")
+  (( ${#kept} > MAX_REQUESTS )) && kept=("${(@)kept[-$MAX_REQUESTS,-1]}")
+  local tmp="$REQUESTS_FILE.tmp.$$"
+  print -r -l -- "${kept[@]}" > "$tmp" 2>/dev/null && /bin/mv -f "$tmp" "$REQUESTS_FILE" 2>/dev/null
+  /bin/rm -f "$tmp" 2>/dev/null
+  return 0
+}
+
 check_folder() {
   local resolved
   resolved=$(resolve_path "$1") || exit 1
   check_volume $resolved
   too_broad $resolved && deny "that folder is too broad to sync: $resolved"
-  is_allowed $resolved || deny "not an allowed folder on this Mac: $resolved"
+  if ! is_allowed $resolved; then
+    record_request "$resolved" "${2:-check}"
+    deny "not an allowed folder on this Mac: $resolved (asked macsync on this Mac for permission)"
+  fi
   REPLY=$resolved
 }
 
@@ -143,7 +183,7 @@ for w in $words; do args+=("${(Q)w}"); done
 # --- macsync-check <folder> ----------------------------------------------------------------
 if [[ ${args[1]} == macsync-check ]]; then
   (( ${#args} == 2 )) || deny "usage: macsync-check <folder>"
-  check_folder "${args[2]}"
+  check_folder "${args[2]}" check
   log_line "CHECK ok $REPLY"
   print -r -- "macsync-guard: allowed: $REPLY"
   exit 0
@@ -186,6 +226,6 @@ path_arg=${args[i]}
 trailing=""
 [[ $path_arg == */ ]] && trailing="/"
 
-check_folder "$path_arg"
+check_folder "$path_arg" $mode
 log_line "ALLOWED $mode $REPLY"
 exec $RSYNC "${opts[@]}" . "$REPLY$trailing"

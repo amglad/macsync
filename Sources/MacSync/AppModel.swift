@@ -9,6 +9,9 @@ enum SyncPhase {
     case previewReady(RsyncPreview)
     case syncing(done: Int, expected: Int, bytesDone: Int64, bytesTotal: Int64, preview: RsyncPreview)
     case finished(success: Bool, message: String)
+    /// The other Mac refused the folder because it isn't on its allow list yet; it has been
+    /// asked to approve. We re-check every few seconds and continue once it's allowed.
+    case waitingForApproval(path: String, since: Date)
 }
 
 @MainActor
@@ -120,7 +123,7 @@ final class AppModel {
     var isBusy: Bool {
         guard let job else { return false }
         switch job.phase {
-        case .previewing, .syncing: return true
+        case .previewing, .syncing, .waitingForApproval: return true
         default: return false
         }
     }
@@ -262,6 +265,10 @@ final class AppModel {
                     let sized = await DeletionSizes.fill(parsed, pair: pair, remote: job.remote, direction: direction)
                     guard self.job?.id == jobID, case .previewing = self.job?.phase else { return }
                     self.job?.phase = .previewReady(sized)
+                } else if result.stderr.contains("not an allowed folder") {
+                    // The other Mac has been asked to approve this folder; wait for it.
+                    self.job?.phase = .waitingForApproval(path: pair.remotePath, since: Date())
+                    waitForApproval(jobID: jobID, pair: pair, direction: direction)
                 } else {
                     // Build the message first: reading self.job inside `self.job?.phase = …` overlaps
                     // the write access and traps (Swift exclusivity violation).
@@ -273,6 +280,44 @@ final class AppModel {
                 self.job?.phase = .finished(success: false, message: error.localizedDescription)
             }
         }
+    }
+
+    static let approvalTimeout: TimeInterval = 120
+    static let approvalPollInterval: UInt64 = 5_000_000_000
+
+    /// Re-checks every 5 s (for up to 2 minutes) whether the other Mac has allowed the folder,
+    /// then starts the preview again automatically.
+    private func waitForApproval(jobID: UUID, pair: SyncPair, direction: SyncDirection) {
+        let remote = self.remote
+        Task {
+            let start = Date()
+            while Date().timeIntervalSince(start) < Self.approvalTimeout {
+                try? await Task.sleep(nanoseconds: Self.approvalPollInterval)
+                guard let job = self.job, job.id == jobID, case .waitingForApproval = job.phase else { return }
+                let c = try? await ProcessRunner().run(
+                    executable: RsyncCommand.sshPath,
+                    arguments: RsyncCommand.checkFolderArguments(remotePath: pair.remotePath, remote: remote))
+                guard let job = self.job, job.id == jobID, case .waitingForApproval = job.phase else { return }
+                if let c, FolderCheck.classify(c) == .allowed {
+                    self.job = nil
+                    startPreview(pair: pair, direction: direction)
+                    return
+                }
+            }
+            guard let job = self.job, job.id == jobID, case .waitingForApproval = job.phase else { return }
+            let host = job.remote.host
+            self.job?.phase = .finished(success: false, message:
+                "\(host) hasn't approved \(pair.remotePath) yet. On \(host), click Allow in macsync's prompt "
+                + "(or add it under Settings › Allowed folders), then try again.")
+        }
+    }
+
+    /// "Try again" while waiting for approval.
+    func retryAfterApproval() {
+        guard let job, case .waitingForApproval = job.phase else { return }
+        let pair = job.pair, direction = job.direction
+        self.job = nil
+        startPreview(pair: pair, direction: direction)
     }
 
     /// Step 2: the real sync, after the user confirmed the preview.
@@ -319,9 +364,62 @@ final class AppModel {
         }
     }
 
+    // MARK: Permission requests from the other Mac (this Mac is the receiving side)
+
+    let permissionRequests = PermissionRequests()
+    private var answeredRequests = Set<String>()
+    private var presentingRequest = false
+    private var requestTimer: Timer?
+
+    /// Checks ~/.macsync/requests.tsv every 3 s and asks about new requests.
+    func startWatchingRequests() {
+        guard requestTimer == nil else { return }
+        requestTimer = Timer.scheduledTimer(withTimeInterval: 3, repeats: true) { [weak self] _ in
+            MainActor.assumeIsolated { self?.checkRequests() }
+        }
+        checkRequests()
+    }
+
+    private func checkRequests() {
+        guard !presentingRequest else { return }
+        let pending = permissionRequests.load().filter { !answeredRequests.contains($0.path) }
+        guard let next = pending.last else { return }   // newest first
+        presentingRequest = true
+        RequestPrompt.notify(next)
+        let answer = RequestPrompt.ask(next, parents: permissionRequests.parentChoices(for: next.path, allowList: allowList))
+        apply(answer, to: next)
+        presentingRequest = false
+    }
+
+    private func apply(_ answer: RequestPrompt.Answer, to request: PermissionRequest) {
+        switch answer {
+        case .later:
+            answeredRequests.insert(request.path)        // don't ask again this session
+            return
+        case .deny:
+            break
+        case .allow(let folder, let create):
+            if create {
+                do {
+                    try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+                } catch {
+                    allowListError = "Couldn't create \(folder): \(error.localizedDescription)"
+                    return
+                }
+            }
+            addAllowedFolder(folder)
+        }
+        answeredRequests.insert(request.path)
+        permissionRequests.remove(request.path)
+    }
+
     func cancel() {
         runner?.cancel()
-        if let job, case .previewReady = job.phase { self.job = nil }
+        guard let job else { return }
+        switch job.phase {
+        case .previewReady, .waitingForApproval: self.job = nil
+        default: break
+        }
     }
 
     func dismissJob() {
@@ -345,6 +443,7 @@ final class AppModel {
                 ? "syncing \(ByteText.string(min(bytesDone, bytesTotal))) of \(ByteText.string(bytesTotal))"
                 : "syncing \(done)/\(max(expected, done))"
         case .finished(let ok, _): ok ? "done" : "failed"
+        case .waitingForApproval: "waiting for approval"
         }
     }
 

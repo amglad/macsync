@@ -83,6 +83,19 @@ struct SyncPreviewView: View {
                     Text("Syncing… \(done) of \(max(expected, done)) items").foregroundStyle(.secondary)
                 }
             }
+        case .waitingForApproval(let path, _):
+            centered {
+                ProgressView()
+                Text("Waiting for approval on \(job.remote.host)…").font(.headline)
+                Text("\(job.remote.host) hasn't allowed \(path) yet, so macsync there is asking for permission. "
+                     + "On \(job.remote.host), click Allow in the macsync prompt. This continues automatically once it's allowed "
+                     + "(checked every few seconds for 2 minutes).")
+                    .multilineTextAlignment(.center)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: 440)
+                Text("If macsync isn't running on \(job.remote.host), open it there first.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         case .finished(let ok, let message):
             VStack(alignment: .leading, spacing: 8) {
                 Label(ok ? "Sync complete" : "Sync did not complete",
@@ -269,6 +282,12 @@ struct SyncPreviewView: View {
                     .keyboardShortcut(.defaultAction)
                     .disabled(preview.expectedLineCount(includeDeletes: job.allowDelete) == 0
                               || (job.allowDelete && preview.isLargeDeletion && !job.largeDeletionAcknowledged))
+            case .waitingForApproval:
+                Spacer()
+                Button("Cancel", role: .cancel) { model.cancel() }
+                    .keyboardShortcut(.cancelAction)
+                Button("Try again") { model.retryAfterApproval() }
+                    .keyboardShortcut(.defaultAction)
             case .finished, .idle:
                 Spacer()
                 Button("Close") {
