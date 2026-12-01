@@ -25,19 +25,24 @@ func drawIcon(size: CGFloat) -> NSBitmapImageRep {
     ctx.saveGState()
     ctx.addPath(tilePath)
     ctx.clip()
-    let colors = [NSColor(srgbRed: 0.13, green: 0.20, blue: 0.55, alpha: 1).cgColor,
-                  NSColor(srgbRed: 0.10, green: 0.62, blue: 0.70, alpha: 1).cgColor] as CFArray
+    // Vertical gradient: #00DCFF at the top → #00B3FF at the bottom.
+    let colors = [NSColor(srgbRed: 0x00/255.0, green: 0xDC/255.0, blue: 0xFF/255.0, alpha: 1).cgColor,
+                  NSColor(srgbRed: 0x00/255.0, green: 0xB3/255.0, blue: 0xFF/255.0, alpha: 1).cgColor] as CFArray
     let grad = CGGradient(colorsSpace: CGColorSpaceCreateDeviceRGB(), colors: colors, locations: [0, 1])!
-    ctx.drawLinearGradient(grad, start: CGPoint(x: 100, y: 924), end: CGPoint(x: 924, y: 100), options: [])
+    ctx.drawLinearGradient(grad, start: CGPoint(x: 512, y: 924), end: CGPoint(x: 512, y: 100), options: [])
     ctx.restoreGState()
 
     let center = CGPoint(x: 512, y: 512)
     let white = NSColor.white.cgColor
+    // Soft shadow so white shapes stand out on the light cyan.
+    ctx.saveGState()
+    ctx.setShadow(offset: CGSize(width: 0, height: -6), blur: 16,
+                  color: NSColor(srgbRed: 0, green: 0.25, blue: 0.45, alpha: 0.30).cgColor)
 
     // Two circular sync arrows.
-    let r: CGFloat = 285
+    let r: CGFloat = 330
     ctx.setStrokeColor(white)
-    ctx.setLineWidth(62)
+    ctx.setLineWidth(44)
     ctx.setLineCap(.round)
     for start in [CGFloat(25), CGFloat(205)] {
         let a0 = start * .pi / 180, a1 = (start + 115) * .pi / 180
@@ -45,10 +50,10 @@ func drawIcon(size: CGFloat) -> NSBitmapImageRep {
         ctx.strokePath()
         // Arrowhead: its base sits on the end of the arc, its tip continues along the circle.
         let base = CGPoint(x: center.x + r * cos(a1), y: center.y + r * sin(a1))
-        let tipAngle = a1 + 0.36
+        let tipAngle = a1 + 0.28
         let tip = CGPoint(x: center.x + r * cos(tipAngle), y: center.y + r * sin(tipAngle))
         let normal = CGPoint(x: cos(a1), y: sin(a1))
-        let half: CGFloat = 82
+        let half: CGFloat = 64
         ctx.move(to: tip)
         ctx.addLine(to: CGPoint(x: base.x + normal.x * half, y: base.y + normal.y * half))
         ctx.addLine(to: CGPoint(x: base.x - normal.x * half, y: base.y - normal.y * half))
@@ -63,6 +68,8 @@ func drawIcon(size: CGFloat) -> NSBitmapImageRep {
         ctx.addPath(p)
         ctx.setFillColor(NSColor.white.withAlphaComponent(alpha).cgColor)
         ctx.fillPath()
+        ctx.saveGState()
+        ctx.setShadow(offset: .zero, blur: 0, color: nil)   // no shadow on the details
         // title bar dots
         let dotY = rect.maxY - 30
         for (i, c) in [NSColor(srgbRed: 1, green: 0.37, blue: 0.34, alpha: 1),
@@ -72,14 +79,16 @@ func drawIcon(size: CGFloat) -> NSBitmapImageRep {
             ctx.fillEllipse(in: CGRect(x: rect.minX + 26 + CGFloat(i) * 30, y: dotY - 9, width: 18, height: 18))
         }
         // content lines
-        ctx.setFillColor(NSColor(srgbRed: 0.13, green: 0.20, blue: 0.55, alpha: 0.35).cgColor)
+        ctx.setFillColor(NSColor(srgbRed: 0.0, green: 0.45, blue: 0.75, alpha: 0.40).cgColor)
         for i in 0..<3 {
             let w: CGFloat = [rect.width - 60, rect.width - 100, rect.width - 80][i]
             ctx.fill(CGRect(x: rect.minX + 28, y: rect.maxY - 80 - CGFloat(i) * 32, width: w, height: 14))
         }
+        ctx.restoreGState()
     }
     window(CGRect(x: 337, y: 462, width: 220, height: 170), alpha: 0.78)
     window(CGRect(x: 467, y: 392, width: 220, height: 170), alpha: 1.0)
+    ctx.restoreGState()
 
     NSGraphicsContext.restoreGraphicsState()
     return rep
