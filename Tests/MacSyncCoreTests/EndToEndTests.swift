@@ -102,7 +102,8 @@ final class EndToEndTests: XCTestCase {
     func testPushToMissingRemoteFolderCreatesIt() async throws {
         try write("hi", local.appendingPathComponent("a.txt"))
         let pair = SyncPair(name: "x", localPath: local.path, remotePath: "~/Projects/Brand New's Folder")
-        _ = try await rsync(pair, .push, dryRun: true)
+        let preview = RsyncParser.parse(try await rsync(pair, .push, dryRun: true).stdout)
+        XCTAssertEqual(preview.changes(.created).map(\.path), ["a.txt"], "\(preview.changes)")
         _ = try await rsync(pair, .push, dryRun: false)
         let dest = remoteHome.appendingPathComponent("Projects/Brand New's Folder/a.txt")
         XCTAssertEqual(try String(contentsOf: dest), "hi")

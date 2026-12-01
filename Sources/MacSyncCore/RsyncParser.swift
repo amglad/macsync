@@ -43,7 +43,18 @@ public struct RsyncPreview: Sendable {
 /// Parses itemized output from openrsync (macOS 15+) and samba rsync 2.6.9 / 3.x.
 public enum RsyncParser {
     public static func parse(_ output: String) -> RsyncPreview {
-        RsyncPreview(changes: output.split(whereSeparator: \.isNewline).compactMap { parseLine(String($0)) })
+        let lines = output.split(whereSeparator: \.isNewline).map(String.init)
+        var changes = lines.compactMap(parseLine)
+        // When the target folder itself doesn't exist yet, openrsync's dry run prints
+        // "cd+++++++ ./" and then shows files as "<f......." — they're all new.
+        if lines.contains(where: { $0.hasPrefix("cd+++") && $0.hasSuffix(" ./") }) {
+            changes = changes.map { c in
+                var c = c
+                if c.kind != .deleted { c.kind = .created }
+                return c
+            }
+        }
+        return RsyncPreview(changes: changes)
     }
 
     /// Returns nil for lines that aren't itemized changes (warnings, stats, blank lines).

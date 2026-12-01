@@ -23,7 +23,10 @@ struct SyncJob: Identifiable {
 }
 
 enum ConnectionStatus: Equatable {
-    case unknown, testing, ok(String), failed(String)
+    case unknown
+    case testing
+    case noKey
+    case result(LockdownStatus)
 }
 
 @MainActor
@@ -49,6 +52,14 @@ final class AppModel {
 
     var job: SyncJob?
     var connection: ConnectionStatus = .unknown
+    /// Per pair: does the other Mac's guard allow this pair's remote folder?
+    var folderChecks: [SyncPair.ID: FolderCheck] = [:]
+
+    // MARK: Allow list (folders on THIS Mac the other Mac may sync)
+
+    let allowList = AllowList()
+    private(set) var allowedFolders: [String] = []
+    var allowListError: String?
     private var runner: ProcessRunner?
 
     init() {
@@ -59,6 +70,47 @@ final class AppModel {
         } catch {
             storeError = "Couldn't read \(store.fileURL.path): \(error.localizedDescription)"
         }
+        refreshAllowList()
+    }
+
+    func refreshAllowList() {
+        allowedFolders = allowList.load()
+    }
+
+    func isAllowedForOtherMac(_ pair: SyncPair) -> Bool {
+        _ = allowedFolders // re-evaluate when the list changes
+        return !pair.localPath.isEmpty && allowList.allows(pair.localPath)
+    }
+
+    /// Adds or removes this pair's local folder from ~/.macsync/allowed-folders.
+    func setAllowedForOtherMac(_ pair: SyncPair, _ allowed: Bool) {
+        do {
+            if allowed {
+                try allowList.add(pair.localPath)
+            } else {
+                // Remove the exact entry (and any entry resolving to the same folder).
+                try allowList.remove(pair.localPath)
+                if allowList.allows(pair.localPath) {
+                    allowListError = "Still allowed through a parent folder in the list. Remove that entry below."
+                    refreshAllowList()
+                    return
+                }
+            }
+            allowListError = nil
+        } catch {
+            allowListError = error.localizedDescription
+        }
+        refreshAllowList()
+    }
+
+    func removeAllowedFolder(_ path: String) {
+        do {
+            try allowList.remove(path)
+            allowListError = nil
+        } catch {
+            allowListError = error.localizedDescription
+        }
+        refreshAllowList()
     }
 
     var pairsFilePath: String { store.fileURL.path }
@@ -106,21 +158,35 @@ final class AppModel {
     func testConnection() {
         let remote = self.remote
         guard !remote.host.trimmingCharacters(in: .whitespaces).isEmpty else {
-            connection = .failed("Enter the other Mac's host name first.")
+            connection = .result(.unreachable("Enter the other Mac's host name first."))
+            return
+        }
+        guard RsyncCommand.keyExists else {
+            connection = .noKey
             return
         }
         connection = .testing
+        folderChecks = [:]
+        let pairs = self.pairs
         Task {
-            let result = try? await ProcessRunner().run(
+            // 1. Try to run `id` on the other Mac. A locked-down Mac must refuse it.
+            let r = try? await ProcessRunner().run(
                 executable: RsyncCommand.sshPath,
                 arguments: RsyncCommand.testConnectionArguments(remote: remote)
             )
             guard remote == self.remote else { return } // settings changed meanwhile
-            if let result, result.succeeded {
-                connection = .ok("Connected to \(remote.destination) without a password.")
-            } else {
-                let detail = result?.stderr.trimmingCharacters(in: .whitespacesAndNewlines) ?? "ssh could not be started."
-                connection = .failed(detail.isEmpty ? "ssh exited with code \(result?.exitCode ?? -1)." : detail)
+            let status = r.map(LockdownStatus.classify) ?? .unreachable("ssh could not be started.")
+            connection = .result(status)
+
+            // 2. Ask the guard whether each pair's remote folder is allowed.
+            guard status == .lockedDown else { return }
+            for pair in pairs {
+                let c = try? await ProcessRunner().run(
+                    executable: RsyncCommand.sshPath,
+                    arguments: RsyncCommand.checkFolderArguments(remotePath: pair.remotePath, remote: remote)
+                )
+                guard remote == self.remote else { return }
+                folderChecks[pair.id] = c.map(FolderCheck.classify) ?? .unknown("ssh could not be started.")
             }
         }
     }
@@ -225,6 +291,10 @@ final class AppModel {
         if remote.host.trimmingCharacters(in: .whitespaces).isEmpty {
             return "Set the other Mac's host name in Settings first."
         }
+        if !RsyncCommand.keyExists {
+            return "MacSync's SSH key (\(abbreviateTilde(RsyncCommand.keyPath))) doesn't exist yet. "
+                + "Run `scripts/setup-ssh.sh client` in Terminal (see README › Security setup)."
+        }
         if pair.localPath.isEmpty || pair.remotePath.trimmingCharacters(in: .whitespaces).isEmpty {
             return "This pair needs both a local and a remote folder."
         }
@@ -244,10 +314,16 @@ final class AppModel {
             msg += "\n" + tail
         }
         let lower = err.lowercased()
-        if lower.contains("permission denied") || lower.contains("connection refused")
+        if lower.contains("macsync-guard: refused") {
+            msg += "\n\nThe other Mac refused this folder. On the other Mac, open MacSync › Settings and tick "
+                + "“Allow the other Mac to sync this folder” for it (or run `scripts/setup-ssh.sh allow <folder>` there)."
+        } else if lower.contains("permission denied") || lower.contains("connection refused")
             || lower.contains("could not resolve") || lower.contains("timed out") || lower.contains("host key") {
-            msg += "\n\nCheck that Remote Login is on for the other Mac and that your SSH key is set up (see README). Use “Test connection” in Settings."
+            msg += "\n\nCheck that the other Mac is awake with Remote Login on, and that this Mac's MacSync key is installed there "
+                + "(README › Security setup). Use “Test connection” in Settings."
         }
         return msg
     }
 }
+
+func abbreviateTilde(_ path: String) -> String { (path as NSString).abbreviatingWithTildeInPath }

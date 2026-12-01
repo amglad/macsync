@@ -5,8 +5,31 @@ public enum RsyncCommand {
     public static let rsyncPath = "/usr/bin/rsync"
     public static let sshPath = "/usr/bin/ssh"
 
-    /// Never prompt for a password (BatchMode) and fail fast when the other Mac is unreachable.
-    public static let sshOptions = ["-o", "BatchMode=yes", "-o", "ConnectTimeout=5"]
+    /// MacSync's own SSH key, separate from any other key on this Mac.
+    /// Created by `scripts/setup-ssh.sh client`.
+    public static var keyPath: String {
+        (NSHomeDirectory() as NSString).appendingPathComponent(".ssh/macsync_ed25519")
+    }
+
+    /// - Use only MacSync's key (never other keys or the agent's other identities).
+    /// - Never prompt for, or fall back to, a password (BatchMode).
+    /// - Read the key's passphrase from the macOS keychain if it has one.
+    /// - Trust a host the first time, then refuse if its identity ever changes.
+    /// - Fail fast when the other Mac is unreachable.
+    public static func sshOptions(keyPath: String = keyPath) -> [String] {
+        [
+            "-i", keyPath,
+            "-o", "IdentitiesOnly=yes",
+            "-o", "BatchMode=yes",
+            "-o", "PasswordAuthentication=no",
+            "-o", "KbdInteractiveAuthentication=no",
+            "-o", "UseKeychain=yes",
+            "-o", "StrictHostKeyChecking=accept-new",
+            "-o", "ConnectTimeout=5",
+        ]
+    }
+
+    public static var keyExists: Bool { FileManager.default.fileExists(atPath: keyPath) }
 
     /// Build output and per-machine junk that should never be carried between Macs.
     /// `.git`, `.env` and other untracked files are deliberately NOT excluded.
@@ -49,8 +72,10 @@ public enum RsyncCommand {
         return args
     }
 
+    /// The `-e` value for rsync. openrsync splits it on spaces, so the key path must not
+    /// contain spaces (it lives in ~/.ssh, and macOS home folders have none).
     public static var defaultSSHCommand: String {
-        ([sshPath] + sshOptions).joined(separator: " ")
+        ([sshPath] + sshOptions()).joined(separator: " ")
     }
 
     public static func excludes(for pair: SyncPair) -> [String] {
@@ -95,9 +120,15 @@ public enum RsyncCommand {
         "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'"
     }
 
-    /// Arguments for `/usr/bin/ssh` to check the connection.
+    /// Arguments for `/usr/bin/ssh` to check the connection. On a locked-down Mac this
+    /// command must be REFUSED by the rsync-only guard; if it succeeds, the key has full shell access.
     public static func testConnectionArguments(remote: RemoteSettings) -> [String] {
-        sshOptions + [remote.destination, "true"]
+        sshOptions() + [remote.destination, "id"]
+    }
+
+    /// Asks the other Mac's guard whether `remotePath` is an allowed folder (runs nothing else).
+    public static func checkFolderArguments(remotePath: String, remote: RemoteSettings) -> [String] {
+        sshOptions() + [remote.destination, "macsync-check " + shellQuote(normalizedRemotePath(remotePath))]
     }
 
     /// Human-readable command line, for logs.
