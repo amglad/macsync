@@ -20,6 +20,17 @@ enum DebugSnapshot {
                     .frame(width: 380, alignment: .leading).fixedSize(horizontal: false, vertical: true))
             } else if env["MACSYNC_SNAPSHOT_PREVIEW"] != nil {
                 var job = sampleJob(model: model)
+                if env["MACSYNC_SNAPSHOT_GIT"] != nil {
+                    job.git = GitMode(excludeFile: nil)
+                    job.headsChecked = true
+                    job.localHead = GitHead(branch: "main", commit: "a1b2c3d4e5")
+                    job.remoteHead = GitHead(branch: "main", commit: env["MACSYNC_SNAPSHOT_GIT"] == "same" ? "a1b2c3d4e5" : "9f8e7d6c5b")
+                    job.phase = .previewReady(RsyncPreview(changes: [
+                        RsyncChange(kind: .updated, path: "Source/PluginProcessor.cpp", isDirectory: false, code: ">fc......", size: 18_204),
+                        RsyncChange(kind: .updated, path: "Source/PluginEditor.cpp", isDirectory: false, code: ">fc......", size: 9_310),
+                        RsyncChange(kind: .created, path: "Source/NewThing.h", isDirectory: false, code: ">f+++++++", size: 1_024),
+                    ], sourceFileCount: 1200))
+                }
                 if env["MACSYNC_SNAPSHOT_WAITING"] != nil { job.phase = .waitingForApproval(path: job.pair.remotePath, since: Date()) }
                 model.job = job
                 view = AnyView(SyncPreviewView().environment(model).frame(width: 640, height: 520))
@@ -28,6 +39,7 @@ enum DebugSnapshot {
                 view = AnyView(MainView().environment(model))
             }
             let host = NSHostingView(rootView: view)
+            host.appearance = NSAppearance(named: env["MACSYNC_SNAPSHOT_DARK"] != nil ? .darkAqua : .aqua)
             let size = host.fittingSize
             host.frame = NSRect(origin: .zero, size: size)
             let window = NSWindow(contentRect: host.frame, styleMask: [.borderless], backing: .buffered, defer: false)

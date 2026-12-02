@@ -171,6 +171,17 @@ macsync has to be running on the receiving Mac to show the prompt. To keep it ru
 
 **Parent folders cover everything inside them.** Allowing `~/Projects` lets the other Mac sync `~/Projects/anything/at/any/depth`, and each entry in the list says "Includes all subfolders".
 
+### Git repos: "Git changes only"
+
+When the folder on this Mac is a git repo, the window shows a **Git changes only / Whole folder** switch. It's set to **Git changes only** by default, and that mode syncs what `git status` would show:
+
+- **Skips** every `.git` folder (the repo and any submodules) and everything your `.gitignore` files ignore, such as build output, `_cmake version`, and downloaded dependencies.
+- **Compares by content** (`rsync --checksum`). Two separate clones have different file dates, so a date check would flag almost every file. With content comparison, only files that actually differ show up.
+- **Includes** everything git includes: tracked files even when an ignore rule matches them, `!negation` rules, and submodule files. It builds the rules from `git ls-files` and checks them against what rsync would send.
+- **Shows which commit each Mac is on.** The preview says *"Both on main @ a1b2c3d ✓"*, or warns when the branch or commit differs. Commit, push and pull in git first, so only your uncommitted changes move.
+
+Typical use: both Macs on the same commit, a handful of edited or new files on one, push or pull them in seconds. Deletions still apply: a working file that exists only on the target is listed as **Deleted**. **Whole folder** syncs everything, the way macsync worked before.
+
 ### Large folders (e.g. a sound library)
 
 - rsync compares each file's size and modified date, and only copies files that differ. With a 180 GB library and a few GB of changes, only those few GB are sent. Scanning time depends on the number of files, not their size. It runs twice: once for the preview, once for the sync.

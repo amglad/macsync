@@ -10,6 +10,7 @@ public enum DeletionSizes {
         pair: SyncPair,
         remote: RemoteSettings,
         direction: SyncDirection,
+        git: GitMode? = nil,
         sshCommand: String = RsyncCommand.defaultSSHCommand
     ) async -> RsyncPreview {
         guard preview.changes.contains(where: { $0.kind == .deleted && !$0.isDirectory }) else { return preview }
@@ -24,7 +25,7 @@ public enum DeletionSizes {
             }
         case .push:
             let args = RsyncCommand.arguments(pair: pair, remote: remote, direction: .pull,
-                                              dryRun: true, delete: false, sshCommand: sshCommand)
+                                              dryRun: true, delete: false, git: git, sshCommand: sshCommand)
             guard let r = try? await ProcessRunner().run(executable: RsyncCommand.rsyncPath, arguments: args),
                   r.succeeded else { return preview }
             for c in RsyncParser.parse(r.stdout, withSizes: true).changes where !c.isDirectory {

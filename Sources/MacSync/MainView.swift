@@ -58,6 +58,22 @@ struct MainView: View {
                 }
             }
 
+            if model.localIsRepo {
+                @Bindable var model = model
+                VStack(alignment: .leading, spacing: 4) {
+                    Picker("Sync", selection: $model.useGitMode) {
+                        Text("Git changes only").tag(true)
+                        Text("Whole folder").tag(false)
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+                    Text(model.useGitMode
+                         ? "Git repo: syncs your working files only, compared by content. Skips .git and anything in .gitignore."
+                         : "Everything in the folder, including .git and build output.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+
             // Actions
             HStack(spacing: 8) {
                 Button { run(.push) } label: {

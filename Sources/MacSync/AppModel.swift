@@ -25,6 +25,12 @@ struct SyncJob: Identifiable {
     /// Required before confirming a large deletion (see RsyncPreview.isLargeDeletion).
     var largeDeletionAcknowledged = false
     var log = ""
+    /// Set when syncing a git repo in Git mode (working-tree changes only).
+    var git: GitMode?
+    /// Branch/commit on each side (Git mode), to warn when they differ.
+    var localHead: GitHead?
+    var remoteHead: GitHead?
+    var headsChecked = false
 }
 
 enum ConnectionStatus: Equatable {
@@ -50,10 +56,22 @@ final class AppModel {
     // MARK: One-off sync form (remembered between launches, nothing else is saved)
 
     var localPath: String {
-        didSet { UserDefaults.standard.set(localPath, forKey: "quickLocalPath") }
+        didSet {
+            UserDefaults.standard.set(localPath, forKey: "quickLocalPath")
+            if localPath != oldValue { useGitMode = true }   // new folder: default back to Git mode
+        }
     }
     var remotePath: String {
         didSet { UserDefaults.standard.set(remotePath, forKey: "quickRemotePath"); remoteFolderCheck = nil }
+    }
+
+    /// For git repos: sync only working-tree changes (skip .git and ignored files, compare by
+    /// content). On by default whenever the folder on this Mac is a repo.
+    var useGitMode = true
+
+    var localIsRepo: Bool {
+        let p = localPath.trimmingCharacters(in: .whitespaces)
+        return !p.isEmpty && GitMode.isRepo(p)
     }
 
     /// Last few local/remote combinations, so repeat syncs are one click.
@@ -244,16 +262,23 @@ final class AppModel {
         }
         var job = SyncJob(pair: pair, direction: direction, remote: remote)
         job.phase = .previewing
+        let gitMode = useGitMode && GitMode.isRepo(pair.localPath)
         self.job = job
         let jobID = job.id
-
-        let args = RsyncCommand.arguments(pair: pair, remote: job.remote, direction: direction, dryRun: true, delete: true)
-        appendLog("$ " + RsyncCommand.displayString(executable: RsyncCommand.rsyncPath, arguments: args) + "\n", jobID: jobID)
 
         let runner = ProcessRunner()
         self.runner = runner
         Task {
             do {
+                if gitMode {
+                    let git = try await GitMode.prepare(repo: pair.localPath, extraExcludes: RsyncCommand.excludes(for: pair))
+                    guard self.job?.id == jobID else { return }
+                    self.job?.git = git
+                }
+                guard let job = self.job, job.id == jobID else { return }
+                let args = RsyncCommand.arguments(pair: pair, remote: job.remote, direction: direction, dryRun: true, delete: true,
+                                                  git: job.git)
+                appendLog("$ " + RsyncCommand.displayString(executable: RsyncCommand.rsyncPath, arguments: args) + "\n", jobID: jobID)
                 let result = try await runner.run(executable: RsyncCommand.rsyncPath, arguments: args)
                 guard self.job?.id == jobID else { return }
                 appendLog(result.stdout + result.stderr, jobID: jobID)
@@ -262,9 +287,11 @@ final class AppModel {
                     self.job?.phase = .finished(success: false, message: "Cancelled.")
                 } else if result.succeeded {
                     let parsed = RsyncParser.parse(result.stdout, withSizes: true)
-                    let sized = await DeletionSizes.fill(parsed, pair: pair, remote: job.remote, direction: direction)
+                    let sized = await DeletionSizes.fill(parsed, pair: pair, remote: job.remote, direction: direction, git: job.git)
                     guard self.job?.id == jobID, case .previewing = self.job?.phase else { return }
                     self.job?.phase = .previewReady(sized)
+                    // After the folder is known to be allowed (so this never triggers a request for .git).
+                    if self.job?.git != nil { checkHeads(jobID: jobID, pair: pair, remote: job.remote) }
                 } else if result.stderr.contains("not an allowed folder") {
                     // The other Mac has been asked to approve this folder; wait for it.
                     self.job?.phase = .waitingForApproval(path: pair.remotePath, since: Date())
@@ -279,6 +306,24 @@ final class AppModel {
                 guard self.job?.id == jobID else { return }
                 self.job?.phase = .finished(success: false, message: error.localizedDescription)
             }
+        }
+    }
+
+    /// Reads which branch/commit each side is on (the other Mac's via a tiny read-only rsync of
+    /// .git/HEAD and refs, through its guard). Only used to warn; never blocks a sync.
+    private func checkHeads(jobID: UUID, pair: SyncPair, remote: RemoteSettings) {
+        let localHead = GitHead.read(repo: pair.localPath)
+        Task {
+            let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("macsync-head-\(UUID().uuidString)")
+            defer { try? FileManager.default.removeItem(at: tmp) }
+            let r = try? await ProcessRunner().run(
+                executable: RsyncCommand.rsyncPath,
+                arguments: RsyncCommand.gitHeadFetchArguments(remotePath: pair.remotePath, remote: remote, into: tmp.path))
+            let remoteHead = (r?.succeeded ?? false) ? GitHead.read(gitDir: tmp.path) : nil
+            guard self.job?.id == jobID else { return }
+            self.job?.localHead = localHead
+            self.job?.remoteHead = remoteHead
+            self.job?.headsChecked = true
         }
     }
 
@@ -329,7 +374,8 @@ final class AppModel {
         remember(job.pair)
         self.job?.phase = .syncing(done: 0, expected: expected, bytesDone: 0, bytesTotal: preview.bytesToCopy, preview: preview)
 
-        let args = RsyncCommand.arguments(pair: job.pair, remote: job.remote, direction: job.direction, dryRun: false, delete: job.allowDelete)
+        let args = RsyncCommand.arguments(pair: job.pair, remote: job.remote, direction: job.direction, dryRun: false,
+                                          delete: job.allowDelete, git: job.git)
         appendLog("\n$ " + RsyncCommand.displayString(executable: RsyncCommand.rsyncPath, arguments: args) + "\n", jobID: jobID)
 
         let runner = ProcessRunner()

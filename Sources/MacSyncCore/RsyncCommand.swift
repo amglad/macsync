@@ -58,6 +58,7 @@ public enum RsyncCommand {
         direction: SyncDirection,
         dryRun: Bool,
         delete: Bool,
+        git: GitMode? = nil,
         sshCommand: String = defaultSSHCommand
     ) -> [String] {
         // --out-format and --stats only affect what rsync prints on THIS Mac; neither is sent to
@@ -65,6 +66,17 @@ public enum RsyncCommand {
         var args = ["-a", "--out-format=\(outFormat)"]
         if delete { args.append("--delete") }
         if dryRun { args += ["--dry-run", "--stats"] }
+        if let git {
+            // Git mode: compare by content (separate clones have different file dates), skip
+            // every .git (repo + submodules) and everything .gitignore'd. Rules are matched in
+            // order, so the include list (files git tracks that a pattern would hide) comes first.
+            // Filter rules travel inside rsync's protocol, not on the other Mac's command line;
+            // only -c reaches it.
+            args.append("--checksum")
+            if let file = git.includeFile { args.append("--include-from=\(file)") }
+            args.append("--exclude=.git")
+            if let file = git.excludeFile { args.append("--exclude-from=\(file)") }
+        }
         for pattern in excludes(for: pair) {
             args.append("--exclude=\(pattern)")
         }
@@ -134,6 +146,20 @@ public enum RsyncCommand {
     /// command must be REFUSED by the rsync-only guard; if it succeeds, the key has full shell access.
     public static func testConnectionArguments(remote: RemoteSettings) -> [String] {
         sshOptions() + [remote.destination, "id"]
+    }
+
+    /// Copies just HEAD, packed-refs and refs/heads from the other Mac's repo into `dest`
+    /// (read-only on the other Mac; goes through the rsync-only guard like any pull).
+    public static func gitHeadFetchArguments(remotePath: String, remote: RemoteSettings, into dest: String,
+                                             sshCommand: String = defaultSSHCommand) -> [String] {
+        var p = normalizedRemotePath(remotePath)
+        if p == "./" { p = "" }
+        return ["-a",
+                "--include=/HEAD", "--include=/packed-refs", "--include=/refs/", "--include=/refs/heads/",
+                "--include=/refs/heads/**", "--exclude=*",
+                "-e", sshCommand,
+                "\(remote.destination):\(shellQuote(p + ".git/"))",
+                dest.hasSuffix("/") ? dest : dest + "/"]
     }
 
     /// Asks the other Mac's guard whether `remotePath` is an allowed folder (runs nothing else).
