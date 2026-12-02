@@ -62,8 +62,11 @@ public enum UnifiedDiff {
         var old = 0, new = 0, added = 0, removed = 0
         var inHunk = false
         var truncated = false
-        for raw in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            let line = String(raw)
+        // Split on "\n" at the byte level. (Swift treats "\r\n" as ONE Character, so splitting a
+        // String on "\n" leaves Windows-style (CRLF) lines glued together — that made whole hunks
+        // of CRLF files look like a single unchanged line.) Then drop each line's trailing "\r".
+        for var line in text.components(separatedBy: "\n") {
+            if line.hasSuffix("\r") { line.removeLast() }
             if line.hasPrefix("@@") {
                 // @@ -a,b +c,d @@ optional section
                 let parts = line.split(separator: " ")
@@ -97,6 +100,8 @@ public enum UnifiedDiff {
 public enum DiffEngine {
     public enum Result: Sendable {
         case diff(FileDiff)
+        /// Same bytes on both sides (only dates/permissions differ).
+        case identical
         case notText(before: Int64?, after: Int64?)
         case tooLarge(Int64)
         case failed(String)
@@ -124,7 +129,11 @@ public enum DiffEngine {
         // git diff gives nicer hunks; fall back to diff(1) if git isn't installed.
         let useGit = FileManager.default.isExecutableFile(atPath: "/usr/bin/git")
         let exe = useGit ? "/usr/bin/git" : "/usr/bin/diff"
-        let args = useGit ? ["diff", "--no-index", "--no-color", "--no-ext-diff", "-U3", "--", a, b] : ["-u", a, b]
+        // Pin the settings that could change git's output, whatever is in ~/.gitconfig.
+        let args = useGit
+            ? ["-c", "core.quotepath=off", "-c", "color.ui=never", "-c", "diff.noprefix=false", "-c", "diff.mnemonicprefix=false",
+               "diff", "--no-index", "--no-color", "--no-ext-diff", "--no-textconv", "-U3", "--", a, b]
+            : ["-u", a, b]
         guard let r = try? await ProcessRunner().run(executable: exe, arguments: args) else {
             return .failed("Couldn't run \(exe)")
         }
@@ -132,7 +141,14 @@ public enum DiffEngine {
         guard r.exitCode == 0 || r.exitCode == 1 else {
             return .failed(r.stderr.isEmpty ? "diff exited with \(r.exitCode)" : r.stderr)
         }
-        return .diff(UnifiedDiff.parse(r.stdout))
+        if r.exitCode == 0 { return .identical }
+        let parsed = UnifiedDiff.parse(r.stdout)
+        if parsed.isEmpty {
+            // diff says the files differ but we found no changed lines: don't pretend "+0 −0".
+            return .failed("The files differ, but macsync couldn't read the line changes.\n\n"
+                           + String(r.stdout.prefix(600)))
+        }
+        return .diff(parsed)
     }
 }
 

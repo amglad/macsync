@@ -91,6 +91,9 @@ struct DiffPanel: View {
                 placeholder("Too large to show a diff (\(ByteText.string(size))).", icon: "doc.text")
             case .failed(let msg):
                 placeholder(msg, icon: "exclamationmark.triangle")
+            case .identical:
+                placeholder("No line changes: the two copies are identical. Only the file's date or permissions differ.",
+                            icon: "equal.circle")
             case .diff(let d):
                 if d.isEmpty {
                     placeholder("No line changes (only whitespace at the end of the file, or dates/permissions).", icon: "equal.circle")

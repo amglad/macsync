@@ -33,6 +33,33 @@ final class DiffTests: XCTestCase {
         XCTAssertTrue(UnifiedDiff.parse(String(repeating: "@@ -1 +1 @@\n+x\n", count: 4000), maxLines: 100).truncated)
     }
 
+    /// Regression: CRLF (Windows line ending) files showed "+0 −0". Swift treats "\r\n" as one
+    /// Character, so splitting on "\n" glued the whole hunk into one context line.
+    func testCRLFDiffIsParsed() {
+        let text = "diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1,3 +1,3 @@\n keep\r\n-old\r\n+new\r\n end\r\n"
+        let d = UnifiedDiff.parse(text)
+        XCTAssertEqual(d.added, 1)
+        XCTAssertEqual(d.removed, 1)
+        XCTAssertEqual(d.lines.first { $0.kind == .removed }?.text, "old", "no stray \\r")
+        XCTAssertEqual(d.lines.filter { $0.kind == .context }.map(\.text), ["keep", "end"])
+    }
+
+    func testDiffEngineOnCRLFFilesAndIdenticalFiles() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("macsync-crlf-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.cpp"), b = dir.appendingPathComponent("b.cpp"), c = dir.appendingPathComponent("c.cpp")
+        var lines = (1...40).map { "    line \($0);" }
+        try (lines.joined(separator: "\r\n") + "\r\n").write(to: a, atomically: true, encoding: .utf8)
+        try (lines.joined(separator: "\r\n") + "\r\n").write(to: c, atomically: true, encoding: .utf8)
+        for i in [3, 4, 5, 20, 21, 22, 23, 38] { lines[i] = "    changed \(i);" }
+        try (lines.joined(separator: "\r\n") + "\r\n").write(to: b, atomically: true, encoding: .utf8)
+        guard case .diff(let d) = await DiffEngine.diff(path: "a.cpp", before: a.path, after: b.path) else { return XCTFail() }
+        XCTAssertEqual(d.added, 8)
+        XCTAssertEqual(d.removed, 8)
+        guard case .identical = await DiffEngine.diff(path: "a.cpp", before: a.path, after: c.path) else { return XCTFail("identical") }
+    }
+
     func testTextClassification() {
         for p in ["Source/PluginProcessor.cpp", "a.h", "CMakeLists.txt", "Makefile", ".gitignore", "x.jucer",
                   "Package.swift", "proj.pbxproj", "README", "settings.json", "a/b/.clang-format"] {
