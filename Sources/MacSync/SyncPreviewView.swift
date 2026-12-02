@@ -6,6 +6,7 @@ struct SyncPreviewView: View {
     @Environment(AppModel.self) private var model
     @State private var showMetadata = false
     @State private var showLog = false
+    @State private var selected: RsyncChange.ID?
 
     var body: some View {
         if let job = model.job {
@@ -113,7 +114,9 @@ struct SyncPreviewView: View {
         }
     }
 
-    private func previewList(_ preview: RsyncPreview, job: SyncJob) -> some View {
+    private func previewList(_ full: RsyncPreview, job: SyncJob) -> some View {
+        // Counts, sizes and checks ignore skipped files; the list still shows them (unticked).
+        let preview = AppModel.effective(full, skipping: job.skipped)
         let deletes = preview.count(.deleted)
         return VStack(alignment: .leading, spacing: 8) {
             if job.git != nil { gitSummary(preview, job: job) }
@@ -155,18 +158,36 @@ struct SyncPreviewView: View {
                     Text("Already in sync — nothing to copy.").foregroundStyle(.secondary)
                 }
             } else {
-                List {
-                    if job.allowDelete, deletes > 0 {
-                        section(.deleted, preview, color: .red)
+                HSplitView {
+                    // ↑/↓ move through files; the diff on the right follows the selection.
+                    List(selection: $selected) {
+                        if job.allowDelete, full.count(.deleted) > 0 {
+                            section(.deleted, full, color: .red, job: job)
+                        }
+                        section(.created, full, color: .green, job: job)
+                        section(.updated, full, color: .blue, job: job)
+                        if showMetadata {
+                            section(.metadata, full, color: .secondary, job: job)
+                        }
                     }
-                    section(.created, preview, color: .green)
-                    section(.updated, preview, color: .blue)
-                    if showMetadata {
-                        section(.metadata, preview, color: .secondary)
+                    .listStyle(.inset(alternatesRowBackgrounds: true))
+                    .font(CodeFont.font(size: 12))
+                    .frame(minWidth: 300, idealWidth: 360)
+
+                    DiffPanel(change: full.changes.first { $0.id == selected }, job: job)
+                        .environment(model)
+                }
+                .frame(minHeight: 260)
+                .onAppear {
+                    // Start on the first changed file so its diff is showing straight away.
+                    if selected == nil {
+                        selected = full.changes.first { !$0.isDirectory && $0.kind != .metadata && (job.allowDelete || $0.kind != .deleted) }?.id
                     }
                 }
-                .listStyle(.inset(alternatesRowBackgrounds: true))
-                .font(.system(.callout, design: .monospaced))
+                if !job.skipped.isEmpty {
+                    Text("\(job.skipped.count) file\(job.skipped.count == 1 ? "" : "s") skipped: left as they are on both Macs.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 if preview.count(.metadata) > 0 {
                     Toggle("Show attribute-only changes (timestamps/permissions)", isOn: $showMetadata)
                         .font(.caption)
@@ -239,19 +260,32 @@ struct SyncPreviewView: View {
     }
 
     @ViewBuilder
-    private func section(_ kind: RsyncChange.Kind, _ preview: RsyncPreview, color: Color) -> some View {
+    private func section(_ kind: RsyncChange.Kind, _ preview: RsyncPreview, color: Color, job: SyncJob) -> some View {
         let items = preview.changes(kind)
         if !items.isEmpty {
             Section("\(kind.title) (\(items.count))") {
                 ForEach(items) { change in
+                    let skipped = job.skipped.contains(change.path)
                     HStack(spacing: 6) {
-                        Image(systemName: icon(kind)).foregroundStyle(color)
+                        if !change.isDirectory && kind != .metadata {
+                            Toggle("", isOn: Binding(
+                                get: { !job.skipped.contains(change.path) },
+                                set: { model.setSkipped(change.path, !$0) }))
+                                .toggleStyle(.checkbox)
+                                .labelsHidden()
+                                .help(skipped ? "Skipped: won't be synced" : "Untick to leave this file out of the sync")
+                        }
+                        Image(systemName: icon(kind)).foregroundStyle(skipped ? Color.secondary : color)
                         Text(change.path).lineLimit(1).truncationMode(.middle)
+                            .strikethrough(skipped)
+                            .foregroundStyle(skipped ? .secondary : .primary)
                         Spacer()
                         if let size = change.size, !change.isDirectory {
-                            Text(ByteText.string(size)).foregroundStyle(.secondary)
+                            Text(DiffSupport.isTextName(change.path) ? ByteText.string(size) : "binary · \(ByteText.string(size))")
+                                .foregroundStyle(.secondary)
                         }
                     }
+                    .tag(change.id)
                 }
             }
         }
@@ -299,7 +333,8 @@ struct SyncPreviewView: View {
             case .previewing, .syncing:
                 Spacer()
                 Button("Cancel", role: .cancel) { model.cancel() }
-            case .previewReady(let preview):
+            case .previewReady(let full):
+                let preview = AppModel.effective(full, skipping: job.skipped)
                 Text("The target folder will be made to match the source.")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()

@@ -117,7 +117,7 @@ struct MainView: View {
         )) {
             SyncPreviewView()
                 .environment(model)
-                .frame(minWidth: 640, idealWidth: 700, minHeight: 560, idealHeight: 640)
+                .frame(minWidth: 900, idealWidth: 1100, minHeight: 620, idealHeight: 760)
                 .interactiveDismissDisabled(model.isBusy)
         }
     }

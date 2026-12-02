@@ -59,6 +59,7 @@ public enum RsyncCommand {
         dryRun: Bool,
         delete: Bool,
         git: GitMode? = nil,
+        skip: [String] = [],
         sshCommand: String = defaultSSHCommand
     ) -> [String] {
         // --out-format and --stats only affect what rsync prints on THIS Mac; neither is sent to
@@ -66,6 +67,9 @@ public enum RsyncCommand {
         var args = ["-a", "--out-format=\(outFormat)"]
         if delete { args.append("--delete") }
         if dryRun { args += ["--dry-run", "--stats"] }
+        // Files the user chose to skip: first, so no include rule can bring them back. An
+        // excluded file is neither copied nor deleted.
+        for path in skip { args.append("--exclude=\(exactExclude(path))") }
         if let git {
             // Git mode: compare by content (separate clones have different file dates), skip
             // every .git (repo + submodules) and everything .gitignore'd. Rules are matched in

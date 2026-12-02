@@ -13,7 +13,30 @@ enum DebugSnapshot {
         guard let out = env["MACSYNC_SNAPSHOT"] else { return }
         DispatchQueue.main.async {
             let view: AnyView
-            if env["MACSYNC_SNAPSHOT_REPORT"] != nil {
+            if env["MACSYNC_SNAPSHOT_DIFF"] != nil {
+                var job = SyncJob(pair: SyncPair(name: "FruitClip", localPath: NSHomeDirectory() + "/Projects/FruitClip",
+                                                 remotePath: "~/Projects/FruitClip"),
+                                  direction: .pull, remote: RemoteSettings(host: "hood.local", user: "mitchglad"))
+                job.skipped = ["Source/PluginProcessor.cpp"]
+                model.job = job
+                let change = RsyncChange(kind: .updated, path: "Source/PluginProcessor.cpp", isDirectory: false, code: ">fc......", size: 18_204)
+                let sample = [
+                    "@@ -40,8 +40,10 @@ void PluginProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)",
+                    "     juce::dsp::ProcessSpec spec;",
+                    "     spec.sampleRate = sampleRate;",
+                    "-    spec.maximumBlockSize = 512;",
+                    "+    spec.maximumBlockSize = (juce::uint32) samplesPerBlock;",
+                    "     spec.numChannels = (juce::uint32) getTotalNumOutputChannels();",
+                    " ",
+                    "     clipper.prepare (spec);",
+                    "+    clipper.setCeiling (ceilingParam->load());",
+                    "+    oversampler.initProcessing ((size_t) samplesPerBlock);",
+                    "     smoother.reset (sampleRate, 0.05);",
+                    " }",
+                ].joined(separator: "\n")
+                view = AnyView(DiffPanel(change: change, job: job, preset: .diff(UnifiedDiff.parse(sample))).environment(model)
+                    .frame(width: 760, height: 380))
+            } else if env["MACSYNC_SNAPSHOT_REPORT"] != nil {
                 model.connection = .result(.lockedDown)
                 model.remoteFolderCheck = .notAllowed("not an allowed folder on this Mac: /Users/mitchglad/testproject")
                 view = AnyView(ConnectionReportView().environment(model).padding(14)
@@ -33,7 +56,7 @@ enum DebugSnapshot {
                 }
                 if env["MACSYNC_SNAPSHOT_WAITING"] != nil { job.phase = .waitingForApproval(path: job.pair.remotePath, since: Date()) }
                 model.job = job
-                view = AnyView(SyncPreviewView().environment(model).frame(width: 640, height: 520))
+                view = AnyView(SyncPreviewView().environment(model).frame(width: 1000, height: 680))
             } else {
                 if let ok = env["MACSYNC_SNAPSHOT_CONNECTED"] { model.lastConnectionOK = (ok == "1") }
                 view = AnyView(MainView().environment(model))

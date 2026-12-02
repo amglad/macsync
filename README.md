@@ -182,6 +182,15 @@ When the folder on this Mac is a git repo, the window shows a **Git changes only
 
 Typical use: both Macs on the same commit, a handful of edited or new files on one, push or pull them in seconds. Deletions still apply: a working file that exists only on the target is listed as **Deleted**. **Whole folder** syncs everything, the way macsync worked before.
 
+### Looking at changes before you sync
+
+The preview shows the file list on the left and a **diff** on the right, like GitHub Desktop. Click a file, or use **↑ / ↓**, to see its line changes: removed lines in red, added lines in green, with line numbers. The diff shows what the target will become, so a new file is all green and a file being deleted is all red. The other Mac's copy of that one file is fetched read-only through the rsync-only lock into a temporary folder that's deleted right after.
+
+- Only code and text files get a diff (Swift, C/C++, headers, CMake, JSON, Markdown, .jucer, project files, and so on). Audio, images, plugins and other binaries just show their size.
+- Files over 2 MB, or diffs over 5,000 lines, show a note instead.
+- The diff uses the **Commit Mono** font if it's installed, and the system monospaced font otherwise.
+- **Skip a file:** untick it in the list, or tick "Skip this file" above its diff. Skipped files are left exactly as they are on both Macs: not copied, and not deleted. The counts and sizes update to match.
+
 ### Large folders (e.g. a sound library)
 
 - rsync compares each file's size and modified date, and only copies files that differ. With a 180 GB library and a few GB of changes, only those few GB are sent. Scanning time depends on the number of files, not their size. It runs twice: once for the preview, once for the sync.

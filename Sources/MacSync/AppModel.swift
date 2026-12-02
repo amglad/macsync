@@ -24,6 +24,8 @@ struct SyncJob: Identifiable {
     var allowDelete = true
     /// Required before confirming a large deletion (see RsyncPreview.isLargeDeletion).
     var largeDeletionAcknowledged = false
+    /// Files (relative paths) the user unticked: left out of the real sync (neither copied nor deleted).
+    var skipped: Set<String> = []
     var log = ""
     /// Set when syncing a git repo in Git mode (working-tree changes only).
     var git: GitMode?
@@ -309,6 +311,51 @@ final class AppModel {
         }
     }
 
+    /// The preview without the files the user chose to skip (for counts, sizes and checks).
+    static func effective(_ preview: RsyncPreview, skipping skipped: Set<String>) -> RsyncPreview {
+        guard !skipped.isEmpty else { return preview }
+        var p = preview
+        p.changes = preview.changes.filter { !skipped.contains($0.path) }
+        return p
+    }
+
+    func setSkipped(_ path: String, _ skip: Bool) {
+        if skip { job?.skipped.insert(path) } else { job?.skipped.remove(path) }
+    }
+
+    /// Diff for one file of the current preview: the target's copy → the source's copy (what the
+    /// target will become). The other Mac's copy is fetched read-only into a temp folder.
+    func diff(for change: RsyncChange) async -> DiffEngine.Result {
+        guard let job else { return .failed("No sync in progress.") }
+        if !DiffSupport.isTextName(change.path) { return .notText(before: nil, after: change.size) }
+        if let s = change.size, s > DiffSupport.maxFileBytes { return .tooLarge(s) }
+
+        let localFile = RsyncCommand.localSpec(job.pair.localPath) + change.path
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("macsync-diff-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmp) }
+
+        // Does each side have the file? created → only the source has it; deleted → only the target.
+        let sourceHas = change.kind != .deleted, targetHas = change.kind != .created
+        let localHas = job.direction == .push ? sourceHas : targetHas
+        let remoteHas = job.direction == .push ? targetHas : sourceHas
+
+        var remoteFile: String?
+        if remoteHas {
+            try? FileManager.default.createDirectory(at: tmp, withIntermediateDirectories: true)
+            let r = try? await ProcessRunner().run(
+                executable: RsyncCommand.rsyncPath,
+                arguments: RsyncCommand.singleFileFetchArguments(remotePath: job.pair.remotePath, relativeFile: change.path,
+                                                                 remote: job.remote, into: tmp.path))
+            guard let r, r.succeeded else {
+                return .failed("Couldn't fetch \(job.remote.host)'s copy: \(r?.stderr.trimmingCharacters(in: .whitespacesAndNewlines) ?? "rsync failed")")
+            }
+            remoteFile = tmp.appendingPathComponent((change.path as NSString).lastPathComponent).path
+        }
+        let local = localHas ? localFile : nil
+        let (before, after) = job.direction == .push ? (remoteFile, local) : (local, remoteFile)
+        return await DiffEngine.diff(path: change.path, before: before, after: after)
+    }
+
     /// Reads which branch/commit each side is on (the other Mac's via a tiny read-only rsync of
     /// .git/HEAD and refs, through its guard). Only used to warn; never blocks a sync.
     private func checkHeads(jobID: UUID, pair: SyncPair, remote: RemoteSettings) {
@@ -367,7 +414,8 @@ final class AppModel {
 
     /// Step 2: the real sync, after the user confirmed the preview.
     func confirmSync() {
-        guard let job, case .previewReady(let preview) = job.phase else { return }
+        guard let job, case .previewReady(let fullPreview) = job.phase else { return }
+        let preview = Self.effective(fullPreview, skipping: job.skipped)
         guard !(job.allowDelete && preview.isLargeDeletion && !job.largeDeletionAcknowledged) else { return }
         let jobID = job.id
         let expected = preview.expectedLineCount(includeDeletes: job.allowDelete)
@@ -375,7 +423,7 @@ final class AppModel {
         self.job?.phase = .syncing(done: 0, expected: expected, bytesDone: 0, bytesTotal: preview.bytesToCopy, preview: preview)
 
         let args = RsyncCommand.arguments(pair: job.pair, remote: job.remote, direction: job.direction, dryRun: false,
-                                          delete: job.allowDelete, git: job.git)
+                                          delete: job.allowDelete, git: job.git, skip: job.skipped.sorted())
         appendLog("\n$ " + RsyncCommand.displayString(executable: RsyncCommand.rsyncPath, arguments: args) + "\n", jobID: jobID)
 
         let runner = ProcessRunner()
