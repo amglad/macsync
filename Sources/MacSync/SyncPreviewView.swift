@@ -116,6 +116,7 @@ struct SyncPreviewView: View {
     private func previewList(_ preview: RsyncPreview, job: SyncJob) -> some View {
         let deletes = preview.count(.deleted)
         return VStack(alignment: .leading, spacing: 8) {
+            if job.git != nil { gitSummary(preview, job: job) }
             HStack(spacing: 14) {
                 countBadge("New", preview.count(.created), .green)
                 countBadge("Changed", preview.count(.updated), .blue)
@@ -172,6 +173,34 @@ struct SyncPreviewView: View {
                 }
             }
             logDisclosure(job)
+        }
+    }
+
+    /// Git mode: what's being compared, and whether both sides are on the same commit.
+    private func gitSummary(_ preview: RsyncPreview, job: SyncJob) -> some View {
+        let files = preview.changes.filter { $0.kind != .metadata && !$0.isDirectory }.count
+        let other = job.remote.host
+        return VStack(alignment: .leading, spacing: 4) {
+            Label("\(files) changed file\(files == 1 ? "" : "s") (git mode: .git and ignored files skipped)",
+                  systemImage: "arrow.triangle.branch")
+                .font(.callout.weight(.medium))
+            if !job.headsChecked {
+                Text("Checking which commit each Mac is on…").font(.caption).foregroundStyle(.secondary)
+            } else if let l = job.localHead, let r = job.remoteHead {
+                if l == r {
+                    Label("Both on \(l.description) ✓", systemImage: "checkmark.circle.fill")
+                        .font(.caption).foregroundStyle(.green)
+                } else {
+                    Label("\(other) is on \(r.description), this Mac is on \(l.description). Commit, push and pull in git "
+                          + "first so only your uncommitted changes move; otherwise committed differences show up here too.",
+                          systemImage: "exclamationmark.triangle.fill")
+                        .font(.caption).foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            } else {
+                Text("Couldn't read the commit on \(job.remoteHead == nil ? other : "this Mac").")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
     }
 

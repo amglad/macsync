@@ -205,11 +205,12 @@ while (( i <= ${#args} )) && [[ ${args[i]} == -* ]]; do
   a=${args[i]}
   case $a in
     # What macOS openrsync sends for `rsync -a [--delete] [--dry-run] --itemize-changes`.
-    -g|-l|-n|-o|-p|-D|-r|-t|-v|-d|--dirs|--log-format=%i|--delete|--delete-before|--delete-during|--delete-after)
+    # (-c / --checksum: compare by content; used by macsync's Git mode.)
+    -g|-l|-n|-o|-p|-D|-r|-t|-v|-d|-c|--checksum|--dirs|--log-format=%i|--delete|--delete-before|--delete-during|--delete-after)
       ;;
     # rsync 2.6.9 / 3.x pack flags into one word, e.g. -logDtpre.iLsfxC
     # (letters after "e." are protocol capabilities, not options).
-    -[glnoprtDvdi]##(e.[A-Za-z]#)#)
+    -[glnoprtDvdic]##(e.[A-Za-z]#)#)
       ;;
     *)
       deny "rsync option not allowed: ${a[1,40]}"
